@@ -162,7 +162,7 @@ class AttendanceController extends Controller
                     'scheduled_days' => $shift->pattern_days ?? [],
                 ], 403);
             }
-            if (in_array($employee->shift_status, ['off_shift', 'sick_off', 'on_leave'])) {
+            if ($employee->isCheckInBlockedByShiftStatus(Carbon::parse($checkInTime)->toDateString())) {
                 $label = match ($employee->shift_status) {
                     'off_shift' => 'temporarily off shift',
                     'sick_off' => 'on sick leave',

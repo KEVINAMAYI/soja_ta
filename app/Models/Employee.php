@@ -329,6 +329,23 @@ class Employee extends Model
         return $this->hasMany(Leave::class);
     }
 
+    public function isCheckInBlockedByShiftStatus(string $date): bool
+    {
+        if ($this->shift_status !== 'on_leave') {
+            return in_array($this->shift_status, ['off_shift', 'sick_off'], true);
+        }
+
+        $leaves = $this->leaves()
+            ->where('status', 'approved')
+            ->whereDate('start_date', '<=', $date)
+            ->whereDate('end_date', '>=', $date)
+            ->get()
+            ->filter(fn (Leave $leave) => $leave->daysInRange($date, $date) > 0);
+
+        // A manually set on_leave status still blocks if no matching leave exists.
+        return $leaves->isEmpty() || ! $leaves->every(fn (Leave $leave) => $leave->isShorterThanOneDay());
+    }
+
 
     public static function generateZKBioPin(int $organizationId): string
     {

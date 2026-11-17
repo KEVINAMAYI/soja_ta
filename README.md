@@ -215,7 +215,11 @@ Per-day details drive leave report totals and prevent recalled gaps/holidays
 from being marked as leave by the attendance seeder. Existing attendance uses a
 single daily `on_leave` status; this integration does not introduce half-day
 attendance statuses or rewrite historical attendance/punches. Half-day amounts
-are retained in leave records and reports. Existing manual leave entry remains
+are retained in leave records and reports. Leave totaling less than one day
+(`num_of_days`, supplied as `leave.total_days`, not `leave.days.*.hours`) does not
+block API check-in or biometric punch processing and is not seeded as a full-day
+`on_leave` absence. Full-day or longer leave and off-shift/sick-off restrictions
+remain unchanged. Existing manual leave entry remains
 whole-day based.
 
 Focused tests (fixtures isolate this feature from historical migrations):

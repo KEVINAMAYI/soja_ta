@@ -159,10 +159,12 @@ class AttendanceSeeder
             ->whereDate('start_date', '<=', $today)
             ->whereDate('end_date', '>=', $today)
             ->get()
-            ->contains(fn (Leave $leave) => $leave->daysInRange($today, $today) > 0);
+            ->contains(fn (Leave $leave) => ! $leave->isShorterThanOneDay() && $leave->daysInRange($today, $today) > 0);
 
         if ($onLeave) {
-            $attendance->fill(['status' => 'on_leave', 'check_in_time' => null, 'check_out_time' => null, 'worked_hours' => 0, 'overtime_hours' => 0])->save();
+            // TODO(SIR-DOMMY): Consider handling partial-day leaves differently if needed
+            // TODO(SIR-DOMMY): UNCOMMENT IF NEED BE FOR NOW WE WON'T MARK EMPLOYEE AS ON LEAVE
+            // $attendance->fill(['status' => 'on_leave', 'check_in_time' => null, 'check_out_time' => null, 'worked_hours' => 0, 'overtime_hours' => 0])->save();
             return;
         }
 

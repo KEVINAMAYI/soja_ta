@@ -82,7 +82,7 @@ class ZKPunchClassifier
             }
         }
 
-        if (in_array($employee->shift_status, ['off_shift', 'sick_off', 'on_leave'])) {
+        if ($employee->isCheckInBlockedByShiftStatus($today)) {
             $result['scenario'] = 'not_scheduled';
             $result['notes'][] = "Employee is {$employee->shift_status}.";
             $result['check_in'] = $filtered[0];

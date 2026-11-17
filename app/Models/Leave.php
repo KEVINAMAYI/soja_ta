@@ -40,6 +40,11 @@ class Leave extends Model
         'elevatehr_sequence' => 'integer',
     ];
 
+    public function isShorterThanOneDay(): bool
+    {
+        return $this->num_of_days !== null && (float) $this->num_of_days < 1;
+    }
+
     public function daysInRange(string|DateTimeInterface $start, string|DateTimeInterface $end): float
     {
         $start = Carbon::parse($start)->toDateString();
