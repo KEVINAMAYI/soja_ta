@@ -11,6 +11,7 @@ use App\Models\Organization;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Validator;
@@ -63,8 +64,6 @@ class ElevateHrLeaveWebhookController extends Controller
         }
         $recalled = $data['event_type'] === 'leave.recalled';
 
-        Log::info("TUKO AREA!!!");
-
         if (! $recalled && ($snapshot['status'] !== 'APPROVED' || (float) $snapshot['total_days'] <= 0)) {
             return response()->json(['message' => 'Active leave must be approved and have a positive leave duration.'], 422);
         }
@@ -73,32 +72,39 @@ class ElevateHrLeaveWebhookController extends Controller
             // Serialise this organisation's events, including first deliveries and type creation.
             Organization::whereKey($organization)->lockForUpdate()->firstOrFail();
 
-            $employees = Employee::where('organization_id', $organization)
+            // Match on deleted rows too: when several records share an ad_employee_id
+            // the single non-deleted one wins; all deleted or several non-deleted fails.
+            $matches = Employee::withTrashed()
+                ->where('organization_id', $organization)
                 ->where('ad_employee_id', $snapshot['employee_number'])
-                ->get(['id', 'department_id', 'name', 'email', 'shift_id']);
-        Log::info("TUKO AREA!!!");
+                ->get(['id', 'department_id', 'name', 'email', 'shift_id', 'deleted_at']);
+            $active = $matches->filter(fn (Employee $employee) => ! $employee->trashed())->values();
 
-            if ($employees->count() !== 1) {
-                $reason = $employees->isEmpty()
-                    ? 'No employee found in this organisation for ad_employee_id ==> '.$snapshot['employee_number']
-                    : 'Multiple employees found in this organisation for ad_employee_id ==> '.$snapshot['employee_number'];
+            if ($active->count() !== 1) {
+                $reason = match (true) {
+                    $matches->isEmpty() => 'No employee found in this organisation for ad_employee_id ==> '.$snapshot['employee_number'],
+                    $active->isEmpty() => 'All employees matching ad_employee_id ==> '.$snapshot['employee_number'].' in this organisation are deleted.',
+                    default => 'Multiple non-deleted employees found in this organisation for ad_employee_id ==> '.$snapshot['employee_number'],
+                };
                 $request->attributes->set('elevate_failure_reason', $reason);
                 $request->attributes->set('elevate_failure_metadata', [
                     'ad_employee_id' => $snapshot['employee_number'],
                     'employee_name' => $snapshot['employee_name'],
-                    'matched_employees' => $employees->map(fn (Employee $employee) => [
+                    'event_id' => $data['event_id'],
+                    'event_type' => $data['event_type'],
+                    'leave' => Arr::except($snapshot, ['days']),
+                    'matched_employees' => $matches->map(fn (Employee $employee) => [
                         'id' => $employee->id,
                         'name' => $employee->name,
                         'email' => $employee->email,
+                        'deleted_at' => $employee->deleted_at?->toDateTimeString(),
                     ])->all(),
                 ]);
-        Log::info("TUKO AREA111!!!");
 
                 throw ValidationException::withMessages(['leave.employee_number' => $reason]);
             }
-        Log::info("TUKO AREA1234!!!");
 
-            $employee = $employees->sole();
+            $employee = $active->sole();
 
             $leave = Leave::where('organization_id', $organization)
                 ->where('elevatehr_reference', $snapshot['leave_reference'])->first();
