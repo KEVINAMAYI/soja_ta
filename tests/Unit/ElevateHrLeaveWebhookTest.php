@@ -95,11 +95,17 @@ beforeEach(function () {
     (require database_path('migrations/2026_10_28_090100_add_manage_elevate_callback_permission.php'))->up();
     app(PermissionRegistrar::class)->forgetCachedPermissions();
 
+    Schema::create('shifts', function (Blueprint $table) {
+        $table->id();
+        $table->decimal('duration_hours', 8, 2)->default(8);
+    });
+    DB::table('shifts')->insert(['id' => 1, 'duration_hours' => 8]);
     Schema::create('employees', function (Blueprint $table) {
         $table->id();
         $table->unsignedBigInteger('organization_id');
         $table->unsignedBigInteger('user_id')->nullable();
         $table->unsignedBigInteger('department_id')->nullable();
+        $table->unsignedBigInteger('shift_id')->nullable();
         $table->string('ad_employee_id')->nullable();
         $table->string('name')->nullable();
         $table->string('email')->nullable();
@@ -119,13 +125,20 @@ beforeEach(function () {
         $table->timestamp('cancelled_at')->nullable();
         $table->timestamps();
     });
+    Schema::create('employee_shifts', function (Blueprint $table) {
+        $table->id();
+        $table->unsignedBigInteger('employee_id');
+        $table->unsignedBigInteger('shift_id');
+        $table->boolean('is_primary')->default(false);
+        $table->timestamps();
+    });
 
     DB::table('organizations')->insert([
         ['id' => 1, 'name' => 'Test', 'email' => 'one@example.test', 'phone_number' => '1'],
         ['id' => 2, 'name' => 'Other', 'email' => 'two@example.test', 'phone_number' => '2'],
     ]);
     DB::table('employees')->insert([
-        ['id' => 5555555, 'organization_id' => 1, 'department_id' => 4, 'ad_employee_id' => 'AD-00555'],
+        ['id' => 5555555, 'organization_id' => 1, 'department_id' => 4, 'shift_id' => 1, 'ad_employee_id' => 'AD-00555'],
         ['id' => 222, 'organization_id' => 2, 'department_id' => 5, 'ad_employee_id' => '222'],
     ]);
     DB::table('leaves')->insert([
@@ -134,6 +147,7 @@ beforeEach(function () {
     ]);
 
     (require database_path('migrations/2026_10_22_120000_add_elevatehr_leave_support.php'))->up();
+    (require database_path('migrations/2026_11_25_140000_create_leave_days_table.php'))->up();
     OrganizationSetting::create([
         'organization_id' => 1,
         'key' => 'elevatehr_leave_webhook_token_hash',
@@ -176,6 +190,46 @@ test('records approved half-day leave using the existing employee and department
         ->and($leave->leave_days)->toBe($payload['leave']['days'])
         ->and($leave->expected_resumption->toDateString())->toBe('2026-10-22')
         ->and($leave->daysInRange('2026-10-21', '2026-10-22'))->toBe(0.5);
+});
+
+test('fills missing approved leave dates from the total duration', function () {
+    $payload = elevateHrPayload([
+        'leave' => [
+            'start_date' => '2026-10-21',
+            'end_date' => '2026-10-24',
+            'total_days' => '3.50',
+        ],
+    ]);
+    unset($payload['leave']['days']);
+
+    $this->postJson($this->url, $payload)->assertOk();
+
+    $days = Leave::whereNotNull('elevatehr_reference')->sole()->dayEntries;
+    expect($days->pluck('date')->map->toDateString()->all())->toBe([
+        '2026-10-21', '2026-10-22', '2026-10-23', '2026-10-24',
+    ])->and($days->pluck('day_part')->all())->toBe([
+        'full_day', 'full_day', 'full_day', 'half_day',
+    ])->and($days->pluck('hours')->all())->toBe([
+        '8.00', '8.00', '8.00', '4.00',
+    ]);
+});
+
+test('uses employee shift hours to classify provided day entries', function () {
+    $payload = elevateHrPayload([
+        'leave' => [
+            'start_date' => '2026-10-21',
+            'end_date' => '2026-10-21',
+            'total_days' => '1.00',
+            'days' => [
+                ['date' => '2026-10-21', 'day_part' => 'HALF_DAY_MORNING', 'hours' => '9.00', 'is_holiday' => false],
+            ],
+        ],
+    ]);
+
+    $this->postJson($this->url, $payload)->assertOk();
+
+    expect(Leave::whereNotNull('elevatehr_reference')->sole()->dayEntries->sole()->day_part)
+        ->toBe('full_day');
 });
 
 test('matches string AD identifiers without converting leading zeros to internal IDs', function (string $adEmployeeId) {
@@ -353,6 +407,7 @@ test('full recall cancels leave and a late approval cannot restore it', function
     expect($leave->status)->toBe('cancelled')
         ->and($leave->num_of_days)->toBe('0.00')
         ->and($leave->leave_days)->toBe([])
+        ->and($leave->dayEntries)->toBeEmpty()
         ->and($leave->expected_resumption)->toBeNull()
         ->and($leave->cancelled_at)->not->toBeNull();
 });
