@@ -280,7 +280,7 @@ class AttendanceController extends Controller
 
             $attendance = Attendance::where('employee_id', $employee->id)
                 ->where('date', $today)
-                ->whereIn('status', ['absent', 'unchecked_in'])
+                ->whereIn('status', ['absent', 'unchecked_in', 'half_day_leave'])
                 ->whereNull('check_in_time')
                 ->first() ?? new Attendance(['employee_id' => $employee->id, 'date' => $today]);
 
