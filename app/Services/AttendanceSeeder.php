@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\Attendance;
 use App\Models\Employee;
 use App\Models\Leave;
+use App\Models\LeaveDay;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\Log;
 
@@ -154,17 +155,23 @@ class AttendanceSeeder
         if ($shiftEnd->lessThanOrEqualTo($shiftStart)) $shiftEnd->addDay();
 
         // Approved leave
-        $onLeave = Leave::where('employee_id', $employee->id)
+        $leavePart = Leave::where('employee_id', $employee->id)
             ->where('status', 'approved')
             ->whereDate('start_date', '<=', $today)
             ->whereDate('end_date', '>=', $today)
             ->get()
-            ->contains(fn (Leave $leave) => ! $leave->isShorterThanOneDay() && $leave->daysInRange($today, $today) > 0);
+            ->map(fn (Leave $leave) => $leave->dayPartOn($today))
+            ->first(fn (?string $part) => $part !== null);
 
-        if ($onLeave) {
-            // TODO(SIR-DOMMY): Consider handling partial-day leaves differently if needed
-            // TODO(SIR-DOMMY): UNCOMMENT IF NEED BE FOR NOW WE WON'T MARK EMPLOYEE AS ON LEAVE
-            // $attendance->fill(['status' => 'on_leave', 'check_in_time' => null, 'check_out_time' => null, 'worked_hours' => 0, 'overtime_hours' => 0])->save();
+        if ($leavePart !== null) {
+            if (! $attendance->check_in_time) {
+                $attendance->fill([
+                    'status' => $leavePart === LeaveDay::FULL_DAY ? 'on_leave' : 'half_day_leave',
+                    'check_out_time' => null,
+                    'worked_hours' => 0,
+                    'overtime_hours' => 0,
+                ])->save();
+            }
             return;
         }
 
