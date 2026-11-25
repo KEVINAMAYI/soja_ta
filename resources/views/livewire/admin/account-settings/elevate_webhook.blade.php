@@ -144,6 +144,35 @@ new class extends Component {
                                         @endforeach
                                     </ul>
                                 @endif
+                                @php $metadata = $failure->metadata ? json_decode($failure->metadata, true, 512, JSON_THROW_ON_ERROR) : null; @endphp
+                                @if ($metadata)
+                                    <details class="mt-1">
+                                        <summary>Details</summary>
+                                        <ul class="mb-0">
+                                            @if (!empty($metadata['employee_name']))
+                                                <li>Employee (as supplied): {{ $metadata['employee_name'] }} ({{ $metadata['ad_employee_id'] ?? '-' }})</li>
+                                            @endif
+                                            @if (!empty($metadata['event_type']))
+                                                <li>Event: {{ $metadata['event_type'] }} ({{ $metadata['event_id'] ?? '-' }})</li>
+                                            @endif
+                                            @if (!empty($metadata['leave']))
+                                                <li>Leave: {{ $metadata['leave']['leave_type_name'] ?? '-' }},
+                                                    {{ $metadata['leave']['start_date'] ?? '-' }} to {{ $metadata['leave']['end_date'] ?? '-' }}
+                                                    ({{ $metadata['leave']['total_days'] ?? '-' }} days, status {{ $metadata['leave']['status'] ?? '-' }},
+                                                    ref {{ $metadata['leave']['leave_reference'] ?? '-' }})</li>
+                                            @endif
+                                            @if (!empty($metadata['matched_employees']))
+                                                <li>Matched employees:
+                                                    <ul class="mb-0">
+                                                        @foreach ($metadata['matched_employees'] as $matched)
+                                                            <li>#{{ $matched['id'] ?? '-' }} {{ $matched['name'] ?? '-' }} ({{ $matched['email'] ?? '-' }}){{ !empty($matched['deleted_at']) ? ' — deleted '.$matched['deleted_at'] : '' }}</li>
+                                                        @endforeach
+                                                    </ul>
+                                                </li>
+                                            @endif
+                                        </ul>
+                                    </details>
+                                @endif
                             </td>
                         </tr>
                     @empty
