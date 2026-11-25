@@ -5,6 +5,7 @@ namespace App\Http\Controllers\APIs;
 use App\Http\Controllers\Controller;
 use App\Models\Employee;
 use App\Models\Leave;
+use App\Models\LeaveDay;
 use App\Models\LeaveType;
 use App\Models\Organization;
 use Carbon\Carbon;
@@ -37,10 +38,10 @@ class ElevateHrLeaveWebhookController extends Controller
             'leave.total_days' => ['required', 'numeric', 'min:0', 'max:999999.99', 'decimal:0,2'],
             'leave.status' => ['required', 'string', 'max:32'],
             'leave.approved_at' => ['nullable', 'date'],
-            'leave.days' => ['present', 'array', 'max:3660'],
+            'leave.days' => ['sometimes', 'array', 'max:3660'],
             'leave.days.*' => ['required', 'array:date,day_part,hours,is_holiday'],
             'leave.days.*.date' => ['required', 'date_format:Y-m-d', 'distinct', 'after_or_equal:leave.start_date', 'before_or_equal:leave.end_date'],
-            // 'leave.days.*.day_part' => ['required', Rule::in(['FULL_DAY', 'HALF_DAY_MORNING', 'HALF_DAY_AFTERNOON'])],
+            'leave.days.*.day_part' => ['nullable', Rule::in(['FULL_DAY', 'HALF_DAY_MORNING', 'HALF_DAY_AFTERNOON'])],
             'leave.days.*.hours' => ['required', 'numeric', 'min:0', 'max:24', 'decimal:0,2'],
             'leave.days.*.is_holiday' => ['required', 'boolean'],
         ]);
@@ -56,13 +57,16 @@ class ElevateHrLeaveWebhookController extends Controller
 
         $data = $validator->validated();
         $snapshot = $data['leave'];
+        $snapshot['days'] ??= [];
+        if (Carbon::parse($snapshot['start_date'])->diffInDays(Carbon::parse($snapshot['end_date'])) >= 3660) {
+            return response()->json(['message' => 'Leave date range cannot exceed 3660 days.'], 422);
+        }
         $recalled = $data['event_type'] === 'leave.recalled';
 
         Log::info("TUKO AREA!!!");
 
-        if (! $recalled && ($snapshot['status'] !== 'APPROVED'
-            || (float) $snapshot['total_days'] <= 0 || $snapshot['days'] === [])) {
-            return response()->json(['message' => 'Active leave must be approved and contain remaining leave days.'], 422);
+        if (! $recalled && ($snapshot['status'] !== 'APPROVED' || (float) $snapshot['total_days'] <= 0)) {
+            return response()->json(['message' => 'Active leave must be approved and have a positive leave duration.'], 422);
         }
 
         DB::transaction(function () use ($request, $organization, $data, $snapshot, $recalled) {
@@ -71,7 +75,7 @@ class ElevateHrLeaveWebhookController extends Controller
 
             $employees = Employee::where('organization_id', $organization)
                 ->where('ad_employee_id', $snapshot['employee_number'])
-                ->get(['id', 'department_id', 'name', 'email']);
+                ->get(['id', 'department_id', 'name', 'email', 'shift_id']);
         Log::info("TUKO AREA!!!");
 
             if ($employees->count() !== 1) {
@@ -138,8 +142,67 @@ class ElevateHrLeaveWebhookController extends Controller
             ]);
             $leave->cancelled_at = $recalled ? Carbon::parse($data['occurred_at']) : null;
             $leave->save();
+
+            $leave->dayEntries()->delete();
+            if (! $recalled) {
+                foreach ($this->buildDayEntries($employee, $snapshot, $data['event_type'] === 'leave.partial_recall') as $day) {
+                    $leave->dayEntries()->create($day);
+                }
+            }
         }, 3);
 
         return response()->json(['message' => 'Leave event processed.']);
+    }
+
+    private function buildDayEntries(Employee $employee, array $snapshot, bool $partialRecall): array
+    {
+        $shift = $employee->shift ?? $employee->shifts()->first();
+        $shiftHours = (float) ($shift?->duration_hours ?? 8);
+        $shiftHours = $shiftHours > 0 ? $shiftHours : 8;
+        $provided = [];
+        $remainingDays = (float) $snapshot['total_days'];
+
+        foreach ($snapshot['days'] as $day) {
+            $part = LeaveDay::classify($day, $shiftHours);
+            $provided[$day['date']] = [
+                'date' => $day['date'],
+                'hours' => number_format((float) $day['hours'], 2, '.', ''),
+                'day_part' => $part,
+                'is_holiday' => (bool) $day['is_holiday'],
+            ];
+            $remainingDays -= match ($part) {
+                LeaveDay::FULL_DAY => 1,
+                LeaveDay::HALF_DAY => 0.5,
+                default => 0,
+            };
+        }
+
+        if ($partialRecall) {
+            return array_values($provided);
+        }
+
+        $entries = [];
+        $date = Carbon::parse($snapshot['start_date']);
+        $endDate = Carbon::parse($snapshot['end_date']);
+
+        while ($date->lte($endDate)) {
+            $dateString = $date->toDateString();
+            if (isset($provided[$dateString])) {
+                $entries[] = $provided[$dateString];
+            } else {
+                $amount = $remainingDays >= 1 ? 1 : max(0, $remainingDays);
+                $part = $amount >= 1 ? LeaveDay::FULL_DAY : ($amount > 0 ? LeaveDay::HALF_DAY : null);
+                $entries[] = [
+                    'date' => $dateString,
+                    'hours' => number_format($shiftHours * $amount, 2, '.', ''),
+                    'day_part' => $part,
+                    'is_holiday' => false,
+                ];
+                $remainingDays -= $amount;
+            }
+            $date->addDay();
+        }
+
+        return $entries;
     }
 }
