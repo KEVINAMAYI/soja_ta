@@ -6,6 +6,7 @@ use App\Http\Controllers\APIs\CheckInApprovalController;
 use App\Http\Controllers\APIs\DeviceController;
 use App\Http\Controllers\APIs\LeaveController;
 use App\Http\Controllers\APIs\OrganizationController;
+use App\Http\Controllers\APIs\TimeExceptionController;
 use Illuminate\Support\Facades\Route;
 
 
@@ -59,6 +60,15 @@ Route::middleware(['auth:sanctum'])->group(function () {
         Route::post('/{id}/reject', [LeaveController::class, 'reject']);
         Route::get('/{id}/approval-progress', [LeaveController::class, 'approvalProgress']);
         Route::get('/{id}', [LeaveController::class, 'show']);
+    });
+
+    Route::prefix('time-exceptions')->group(function () {
+        Route::post('/request', [TimeExceptionController::class, 'store']);
+        Route::get('/my-requests', [TimeExceptionController::class, 'myRequests']);
+        Route::get('/', [TimeExceptionController::class, 'index']);
+        Route::get('/{id}', [TimeExceptionController::class, 'show']);
+        Route::post('/{id}/approve', [TimeExceptionController::class, 'approve']);
+        Route::post('/{id}/reject', [TimeExceptionController::class, 'reject']);
     });
 
     Route::post('/devices/verify', [DeviceController::class, 'verify']);
