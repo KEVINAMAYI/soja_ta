@@ -1,4 +1,13 @@
 document.addEventListener("DOMContentLoaded", function () {
+  function renderChartIfPresent(selector, options) {
+    var element = document.querySelector(selector);
+    if (!element) return null;
+
+    var chart = new ApexCharts(element, options);
+    chart.render();
+    return chart;
+  }
+
   // Basic Line Chart -------> LINE CHART
   var options_line = {
     series: [
@@ -69,11 +78,7 @@ document.addEventListener("DOMContentLoaded", function () {
     },
   };
 
-  var chart_line_basic = new ApexCharts(
-    document.querySelector("#chart-line-basic"),
-    options_line
-  );
-  chart_line_basic.render();
+  var chart_line_basic = renderChartIfPresent("#chart-line-basic", options_line);
 
   // Data Label Line Chart   -------> LINE CHART
   var options = {
@@ -149,11 +154,10 @@ document.addEventListener("DOMContentLoaded", function () {
     },
   };
 
-  var chart_line_data = new ApexCharts(
-    document.querySelector("#chart-line-with-data-label"),
+  var chart_line_data = renderChartIfPresent(
+    "#chart-line-with-data-label",
     options
   );
-  chart_line_data.render();
 
   // Zoomable Line Chart -------> LINE CHART
   var options_zoomable = {
@@ -258,11 +262,10 @@ document.addEventListener("DOMContentLoaded", function () {
     },
   };
 
-  var chart_line_zoomable = new ApexCharts(
-    document.querySelector("#chart-line-zoomable"),
+  var chart_line_zoomable = renderChartIfPresent(
+    "#chart-line-zoomable",
     options_zoomable
   );
-  chart_line_zoomable.render();
 
   // Gradient Line Chart -------> LINE CHART
   var options_gradient = {
@@ -357,11 +360,10 @@ document.addEventListener("DOMContentLoaded", function () {
     },
   };
 
-  var chart_line_gradient = new ApexCharts(
-    document.querySelector("#chart-line-gradient"),
+  var chart_line_gradient = renderChartIfPresent(
+    "#chart-line-gradient",
     options_gradient
   );
-  chart_line_gradient.render();
 
   var lastDate = 0;
   var data = [];
@@ -484,22 +486,23 @@ document.addEventListener("DOMContentLoaded", function () {
     },
   };
 
-  var chart_line_realtime = new ApexCharts(
-    document.querySelector("#chart-line-real-time"),
+  var chart_line_realtime = renderChartIfPresent(
+    "#chart-line-real-time",
     options_realtime
   );
-  chart_line_realtime.render();
 
-  window.setInterval(function () {
-    getNewSeries(lastDate, {
-      min: 10,
-      max: 90,
-    });
+  if (chart_line_realtime) {
+    window.setInterval(function () {
+      getNewSeries(lastDate, {
+        min: 10,
+        max: 90,
+      });
 
-    chart_line_realtime.updateSeries([
-      {
-        data: data,
-      },
-    ]);
-  }, 1000);
+      chart_line_realtime.updateSeries([
+        {
+          data: data,
+        },
+      ]);
+    }, 1000);
+  }
 });
