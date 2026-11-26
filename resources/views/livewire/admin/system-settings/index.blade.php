@@ -7,6 +7,7 @@ use App\Models\OrganizationSetting;
 use App\Models\User;
 use App\Services\CheckInApprovalSettings;
 use App\Services\LeaveApprovalSettings;
+use App\Services\TimeExceptionPolicy;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Jantinnerezo\LivewireAlert\Facades\LivewireAlert;
@@ -27,6 +28,7 @@ new class extends Component {
     // ── Check-in Approval tab state ──────────────────────────────────────
     public array $approval = [];
     public array $availableDepartments = [];
+    public array $timeExceptionPolicy = [];
 
     // ── Leave Approval tab state ─────────────────────────────────────────
     public array $leaveApproval = [];
@@ -83,6 +85,7 @@ new class extends Component {
 
         // ── Load check-in approval settings ──
         $this->approval = CheckInApprovalSettings::get($orgId);
+        $this->timeExceptionPolicy = TimeExceptionPolicy::get($orgId);
 
         // ── Load leave approval settings ──
         $this->leaveApproval = LeaveApprovalSettings::get($orgId);
@@ -139,7 +142,7 @@ new class extends Component {
     {
         $this->activeTab = $tabId;
 
-        if (in_array($tabId, ['shift_management', 'checkin_approval'], true)) {
+        if (in_array($tabId, ['shift_management', 'checkin_approval', 'time_exception_policy'], true)) {
             $this->activeParentTab = 'attendance';
         } elseif (in_array($tabId, ['leave_approval', 'leave_types'], true)) {
             $this->activeParentTab = 'leaves';
@@ -148,6 +151,46 @@ new class extends Component {
         }
 
         $this->changeSystemSettingsBreadcrumb();
+    }
+
+    public function addTimeExceptionRequestType(): void
+    {
+        $this->timeExceptionPolicy['request_types'][] = ['name' => '', 'emergency' => false];
+    }
+
+    public function removeTimeExceptionRequestType(int $index): void
+    {
+        unset($this->timeExceptionPolicy['request_types'][$index]);
+        $this->timeExceptionPolicy['request_types'] = array_values($this->timeExceptionPolicy['request_types']);
+    }
+
+    public function saveTimeExceptionPolicy(): void
+    {
+        $this->validate([
+            'timeExceptionPolicy.advance_notice' => 'required|in:0,60,120,240,prev,custom',
+            'timeExceptionPolicy.custom_notice_hours' => 'required_if:timeExceptionPolicy.advance_notice,custom|integer|min:1|max:72',
+            'timeExceptionPolicy.emergency_skip_notice' => 'boolean',
+            'timeExceptionPolicy.monthly_limit' => 'required|in:2,3,4,6,none,custom',
+            'timeExceptionPolicy.custom_monthly_limit' => 'required_if:timeExceptionPolicy.monthly_limit,custom|integer|min:1|max:31',
+            'timeExceptionPolicy.emergency_exempt_limit' => 'boolean',
+            'timeExceptionPolicy.request_types' => 'required|array|min:1',
+            'timeExceptionPolicy.request_types.*.name' => 'required|string|max:100|distinct',
+            'timeExceptionPolicy.request_types.*.emergency' => 'boolean',
+            'timeExceptionPolicy.emergency_filing_hours' => 'required|integer|min:1|max:168',
+            'timeExceptionPolicy.emergency_proof_days' => 'required|integer|min:1|max:30',
+        ]);
+
+        TimeExceptionPolicy::save(
+            auth()->user()->employee->organization_id,
+            $this->timeExceptionPolicy
+        );
+
+        LivewireAlert::title('Saved!')
+            ->text('Time exception policy updated successfully.')
+            ->success()
+            ->toast()
+            ->position('top-end')
+            ->show();
     }
 
     public function storeSettings()
@@ -806,6 +849,11 @@ new class extends Component {
                 $this->tabIcon = '<iconify-icon icon="mdi:shield-check-outline" class="fs-5"></iconify-icon>';
                 break;
 
+            case 'time_exception_policy':
+                $this->tabTitle = 'Time Exception Policy';
+                $this->tabIcon = '<iconify-icon icon="mdi:clock-alert-outline" class="fs-5"></iconify-icon>';
+                break;
+
             case 'leave_approval':
                 $this->tabTitle = 'Leave Approval';
                 $this->tabIcon = '<iconify-icon icon="mdi:calendar-check-outline" class="fs-5"></iconify-icon>';
@@ -1033,6 +1081,20 @@ new class extends Component {
                         aria-selected="{{ $activeTab === 'checkin_approval' ? 'true' : 'false' }}">
                         <i class="ti ti-shield-check me-2 fs-6"></i>
                         <span class="d-none d-md-block">Check-in Approval</span>
+                    </button>
+                </li>
+
+                <li class="nav-item" role="presentation">
+                    <button
+                        class="nav-link position-relative rounded-0 {{ $activeTab === 'time_exception_policy' ? 'active' : '' }} d-flex align-items-center justify-content-center bg-transparent fs-3 py-3"
+                        id="tab-time-exception-policy-tab"
+                        type="button"
+                        wire:click="setActiveTab('time_exception_policy')"
+                        role="tab"
+                        aria-controls="tab-time-exception-policy"
+                        aria-selected="{{ $activeTab === 'time_exception_policy' ? 'true' : 'false' }}">
+                        <i class="ti ti-clock-exclamation me-2 fs-6"></i>
+                        <span class="d-none d-md-block">Time Exception Policy</span>
                     </button>
                 </li>
             </ul>
@@ -1495,6 +1557,130 @@ new class extends Component {
                                 </div>
                             </div>
 
+                        </div>
+                    </div>
+                </div>
+
+                <div class="tab-pane fade {{ $activeTab === 'time_exception_policy' ? 'show active' : '' }}"
+                     id="tab-time-exception-policy">
+                    <div class="row justify-content-center">
+                        <div class="col-lg-12">
+                            <div class="card border shadow-none mb-4">
+                                <div class="card-body p-4">
+                                    <h5 class="mb-3">General rules</h5>
+                                    <div class="row g-3">
+                                        <div class="col-lg-6">
+                                            <label class="form-label fw-semibold">Advance notice</label>
+                                            <select class="form-select" wire:model="timeExceptionPolicy.advance_notice">
+                                                <option value="0">No notice required</option>
+                                                <option value="60">1 hour before shift</option>
+                                                <option value="120">2 hours before shift (recommended)</option>
+                                                <option value="240">4 hours before shift</option>
+                                                <option value="prev">By end of previous working day</option>
+                                                <option value="custom">Custom hours</option>
+                                            </select>
+                                            @if(($timeExceptionPolicy['advance_notice'] ?? '') === 'custom')
+                                                <div class="mt-2">
+                                                    <label class="form-label">Hours before shift</label>
+                                                    <input class="form-control" type="number" min="1" max="72"
+                                                           wire:model="timeExceptionPolicy.custom_notice_hours">
+                                                </div>
+                                            @endif
+                                            <div class="form-check mt-2">
+                                                <input class="form-check-input" type="checkbox" id="exceptionNotice"
+                                                       wire:model="timeExceptionPolicy.emergency_skip_notice">
+                                                <label class="form-check-label" for="exceptionNotice">
+                                                    Emergency requests skip this notice
+                                                </label>
+                                            </div>
+                                        </div>
+                                        <div class="col-lg-6">
+                                            <label class="form-label fw-semibold">Monthly limit per employee</label>
+                                            <select class="form-select" wire:model="timeExceptionPolicy.monthly_limit">
+                                                <option value="2">2 requests</option>
+                                                <option value="3">3 requests</option>
+                                                <option value="4">4 requests (recommended)</option>
+                                                <option value="6">6 requests</option>
+                                                <option value="none">No limit</option>
+                                                <option value="custom">Custom number</option>
+                                            </select>
+                                            @if(($timeExceptionPolicy['monthly_limit'] ?? '') === 'custom')
+                                                <div class="mt-2">
+                                                    <label class="form-label">Requests per month</label>
+                                                    <input class="form-control" type="number" min="1" max="31"
+                                                           wire:model="timeExceptionPolicy.custom_monthly_limit">
+                                                </div>
+                                            @endif
+                                            <div class="form-check mt-2">
+                                                <input class="form-check-input" type="checkbox" id="exceptionLimit"
+                                                       wire:model="timeExceptionPolicy.emergency_exempt_limit">
+                                                <label class="form-check-label" for="exceptionLimit">
+                                                    Emergency requests don't count toward the limit
+                                                </label>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div class="card border shadow-none mb-4">
+                                <div class="card-body p-4">
+                                    <h5 class="mb-3">Request types</h5>
+                                    <div class="row fw-semibold small text-muted mb-2">
+                                        <div class="col">Type name</div>
+                                        <div class="col-auto text-center" style="width: 130px;">Emergency</div>
+                                        <div class="col-auto" style="width: 90px;"></div>
+                                    </div>
+                                    @foreach($timeExceptionPolicy['request_types'] as $index => $requestType)
+                                        <div class="row g-2 align-items-center border-top py-2" wire:key="exception-type-{{ $index }}">
+                                            <div class="col">
+                                                <input class="form-control" type="text"
+                                                       wire:model="timeExceptionPolicy.request_types.{{ $index }}.name"
+                                                       aria-label="Request type name">
+                                            </div>
+                                            <div class="col-auto text-center" style="width: 130px;">
+                                                <input class="form-check-input" type="checkbox"
+                                                       wire:model="timeExceptionPolicy.request_types.{{ $index }}.emergency"
+                                                       aria-label="Allow emergency requests">
+                                            </div>
+                                            <div class="col-auto" style="width: 90px;">
+                                                <button type="button" class="btn btn-link text-danger p-0"
+                                                        wire:click="removeTimeExceptionRequestType({{ $index }})">Remove</button>
+                                            </div>
+                                            @error("timeExceptionPolicy.request_types.$index.name")
+                                                <div class="col-12 text-danger small">{{ $message }}</div>
+                                            @enderror
+                                        </div>
+                                    @endforeach
+                                    <button type="button" class="btn btn-outline-secondary mt-2"
+                                            wire:click="addTimeExceptionRequestType">+ Add request type</button>
+                                </div>
+                            </div>
+
+                            <div class="card border shadow-none mb-4">
+                                <div class="card-body p-4">
+                                    <h5 class="mb-3">Emergency rules</h5>
+                                    <div class="row g-3">
+                                        <div class="col-md-6">
+                                            <label class="form-label fw-semibold">Can be filed within (hours after request time)</label>
+                                            <input class="form-control" type="number" min="1" max="168"
+                                                   wire:model="timeExceptionPolicy.emergency_filing_hours">
+                                        </div>
+                                        <div class="col-md-6">
+                                            <label class="form-label fw-semibold">Proof due within (days)</label>
+                                            <input class="form-control" type="number" min="1" max="30"
+                                                   wire:model="timeExceptionPolicy.emergency_proof_days">
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div class="d-flex justify-content-end">
+                                <button type="button" class="btn btn-primary" wire:click="saveTimeExceptionPolicy">
+                                    <iconify-icon icon="mdi:content-save-outline" class="me-1"></iconify-icon>
+                                    Save policy
+                                </button>
+                            </div>
                         </div>
                     </div>
                 </div>
