@@ -102,6 +102,12 @@ test('employee can submit and view a request that follows the configured leave a
         fn ($notification, $channels, $notifiable) => $notification->event === 'requested'
             && $notifiable->routeNotificationFor('mail') === 'brian@example.com'
     );
+    Notification::assertSentOnDemand(
+        TimeExceptionNotification::class,
+        fn ($notification, $channels, $notifiable) => $notification->event === 'submitted'
+            && $notification->recipientRole === 'employee'
+            && $notifiable->routeNotificationFor('mail') === 'amina@example.com'
+    );
 
     $this->getJson('/api/time-exceptions/my-requests')
         ->assertOk()
@@ -123,6 +129,51 @@ test('employee can submit and view a request that follows the configured leave a
         fn ($notification, $channels, $notifiable) => $notification->event === 'approved'
             && $notifiable->routeNotificationFor('mail') === 'amina@example.com'
     );
+    Notification::assertSentOnDemand(
+        TimeExceptionNotification::class,
+        fn ($notification, $channels, $notifiable) => $notification->event === 'decision_recorded'
+            && $notification->recipientRole === 'approver'
+            && $notifiable->routeNotificationFor('mail') === 'brian@example.com'
+    );
+});
+
+test('time exception emails distinguish request types and keep employee QR codes private', function () {
+    $this->employee->update(['qr_code' => 'EMP42']);
+    $request = TimeExceptionRequest::create([
+        'organization_id' => $this->organization->id,
+        'employee_id' => $this->employee->id,
+        'department_id' => $this->department->id,
+        'type' => 'late_arrival',
+        'date' => now()->addDay()->toDateString(),
+        'time' => '10:00',
+        'reason' => 'Medical appointment',
+        'status' => 'pending',
+        'submitted_at' => now(),
+    ])->load('employee.organization');
+
+    $employeeMail = (new TimeExceptionNotification($request, 'submitted'))
+        ->toMail(Notification::route('mail', 'amina@example.com'))
+        ->render();
+    $approverMail = (new TimeExceptionNotification($request, 'requested', null, 'approver'))
+        ->toMail(Notification::route('mail', 'brian@example.com'))
+        ->render();
+
+    expect($employeeMail)
+        ->toContain('Late arrival')
+        ->toContain('Expected arrival time')
+        ->toContain('cid:')
+        ->and($approverMail)
+        ->toContain('Expected arrival time')
+        ->not->toContain('Employee attendance QR code');
+
+    $request->update(['type' => 'early_leave']);
+    $earlyDepartureMail = (new TimeExceptionNotification($request->fresh('employee.organization'), 'submitted'))
+        ->toMail(Notification::route('mail', 'amina@example.com'))
+        ->render();
+
+    expect($earlyDepartureMail)
+        ->toContain('Early departure')
+        ->toContain('Requested departure time');
 });
 
 test('monthly policy limit prevents additional requests', function () {
