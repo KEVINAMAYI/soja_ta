@@ -50,10 +50,27 @@ class Leave extends Model
         $start = Carbon::parse($start)->toDateString();
         $end = Carbon::parse($end)->toDateString();
 
+        if ($this->dayEntries()->exists()) {
+            return (float) $this->dayEntries()
+                ->whereBetween('date', [$start, $end])
+                ->get()
+                ->sum(fn (LeaveDay $day) => $day->is_holiday ? 0 : match ($day->day_part) {
+                    LeaveDay::FULL_DAY => 1,
+                    LeaveDay::HALF_DAY => 0.5,
+                    default => 0,
+                });
+        }
+
         if ($this->leave_days !== null) {
+            $shiftHours = (float) ($this->employee?->shift?->duration_hours ?? 8);
+
             return (float) collect($this->leave_days)
-                ->filter(fn ($day) => $day['date'] >= $start && $day['date'] <= $end && ! $day['is_holiday'])
-                ->sum(fn ($day) => $day['day_part'] === 'FULL_DAY' ? 1 : 0.5);
+                ->filter(fn ($day) => $day['date'] >= $start && $day['date'] <= $end)
+                ->sum(fn ($day) => match (LeaveDay::classify($day, $shiftHours)) {
+                    LeaveDay::FULL_DAY => 1,
+                    LeaveDay::HALF_DAY => 0.5,
+                    default => 0,
+                });
         }
 
         $from = $this->start_date->max($start);
@@ -62,9 +79,35 @@ class Leave extends Model
         return $from->gt($to) ? 0 : $from->diffInDays($to) + 1;
     }
 
+    public function dayPartOn(string|DateTimeInterface $date): ?string
+    {
+        $date = Carbon::parse($date)->toDateString();
+        $entry = $this->dayEntries()->whereDate('date', $date)->first();
+
+        if ($entry) {
+            return $entry->day_part;
+        }
+
+        if ($this->leave_days !== null) {
+            $day = collect($this->leave_days)->first(fn ($day) => $day['date'] === $date);
+            $shiftHours = (float) ($this->employee?->shift?->duration_hours ?? 8);
+
+            return $day ? LeaveDay::classify($day, $shiftHours) : null;
+        }
+
+        return $date >= $this->start_date->toDateString() && $date <= $this->end_date->toDateString()
+            ? LeaveDay::FULL_DAY
+            : null;
+    }
+
     public function employee()
     {
         return $this->belongsTo(Employee::class)->withTrashed();
+    }
+
+    public function dayEntries()
+    {
+        return $this->hasMany(LeaveDay::class)->orderBy('date');
     }
 
     public function department()

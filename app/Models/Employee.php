@@ -331,8 +331,8 @@ class Employee extends Model
 
     public function isCheckInBlockedByShiftStatus(string $date): bool
     {
-        if ($this->shift_status !== 'on_leave') {
-            return in_array($this->shift_status, ['off_shift', 'sick_off'], true);
+        if (in_array($this->shift_status, ['off_shift', 'sick_off'], true)) {
+            return true;
         }
 
         $leaves = $this->leaves()
@@ -342,8 +342,12 @@ class Employee extends Model
             ->get()
             ->filter(fn (Leave $leave) => $leave->daysInRange($date, $date) > 0);
 
-        // A manually set on_leave status still blocks if no matching leave exists.
-        return $leaves->isEmpty() || ! $leaves->every(fn (Leave $leave) => $leave->isShorterThanOneDay());
+        if ($leaves->contains(fn (Leave $leave) => $leave->dayPartOn($date) === LeaveDay::FULL_DAY)) {
+            return true;
+        }
+
+        // A manually set on_leave status still blocks if no approved leave covers this date.
+        return $this->shift_status === 'on_leave' && $leaves->isEmpty();
     }
 
 

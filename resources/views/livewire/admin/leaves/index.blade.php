@@ -22,6 +22,11 @@ new class extends Component {
     public $status = '';
     public $recordType = 'all'; // all, leave, sick_off, off_shift
 
+    public $perPage = 10;
+    public $cursor = null;       // ['date' => 'Y-m-d', 'seen' => ['leave-1', 'emp-2', ...]]
+    public $nextCursor = null;
+    public $prevCursors = [];
+
     public $isReporting = null;
 
     public function mount($isReporting = null)
@@ -45,12 +50,52 @@ new class extends Component {
     #[On('filterChanged')]
     public function filterLeaves()
     {
+        // Filters changed (or data refreshed) - restart from the first page
+        $this->cursor = null;
+        $this->prevCursors = [];
+        $this->loadLeaves();
+    }
+
+    public function nextPage()
+    {
+        if (!$this->nextCursor) {
+            return;
+        }
+        $this->prevCursors[] = $this->cursor;
+        $this->cursor = $this->nextCursor;
+        $this->loadLeaves();
+    }
+
+    public function previousPage()
+    {
+        if (empty($this->prevCursors)) {
+            return;
+        }
+        $this->cursor = array_pop($this->prevCursors);
+        $this->loadLeaves();
+    }
+
+    public function loadLeaves()
+    {
         $org = auth()->user()->employee->organization;
+
+        $cursorDate = $this->cursor['date'] ?? null;
+        $seen = collect($this->cursor['seen'] ?? []);
+        $seenLeaveIds = $seen->filter(fn ($k) => str_starts_with($k, 'leave-'))->map(fn ($k) => (int) substr($k, 6))->values()->all();
+        $seenEmpIds = $seen->filter(fn ($k) => str_starts_with($k, 'emp-'))->map(fn ($k) => (int) substr($k, 4))->values()->all();
 
         // Get regular leaves
         $leaveQuery = Leave::where('organization_id', $org->id)
             ->with(['employee.department'])
-            ->latest();
+            ->orderByDesc('start_date')
+            ->orderByDesc('id');
+
+        if ($cursorDate) {
+            $leaveQuery->whereDate('start_date', '<=', $cursorDate);
+            if ($seenLeaveIds) {
+                $leaveQuery->whereNotIn('id', $seenLeaveIds);
+            }
+        }
 
         if ($this->department_id) {
             $leaveQuery->where('department_id', $this->department_id);
@@ -84,7 +129,23 @@ new class extends Component {
         $employeeQuery = Employee::where('organization_id', $org->id)
             ->whereNotNull('shift_status')
             ->whereIn('shift_status', ['off_shift', 'sick_off'])
-            ->with('department');
+            ->with('department')
+            ->orderByDesc('start_off_shift_date')
+            ->orderByDesc('id');
+
+        if (in_array($this->recordType, ['sick_off', 'off_shift'])) {
+            $employeeQuery->where('shift_status', $this->recordType);
+        }
+
+        if ($cursorDate) {
+            $employeeQuery->where(function ($q) use ($cursorDate) {
+                $q->whereDate('start_off_shift_date', '<=', $cursorDate)
+                    ->orWhereNull('start_off_shift_date');
+            });
+            if ($seenEmpIds) {
+                $employeeQuery->whereNotIn('id', $seenEmpIds);
+            }
+        }
 
         if ($this->department_id) {
             $employeeQuery->where('department_id', $this->department_id);
@@ -106,7 +167,7 @@ new class extends Component {
         $leaves = collect();
 
         if ($this->recordType === 'all' || $this->recordType === 'leave') {
-            $regularLeaves = $leaveQuery->get()->map(function ($leave) {
+            $regularLeaves = $leaveQuery->limit($this->perPage + 1)->get()->map(function ($leave) {
                 return [
                     'id' => $leave->id,
                     'type' => 'leave',
@@ -125,7 +186,7 @@ new class extends Component {
         }
 
         if ($this->recordType === 'all' || $this->recordType === 'sick_off' || $this->recordType === 'off_shift') {
-            $shiftRecords = $employeeQuery->get()->map(function ($employee) {
+            $shiftRecords = $employeeQuery->limit($this->perPage + 1)->get()->map(function ($employee) {
                 $statusMap = [
                     'sick_off' => 'Sick Off',
                     'off_shift' => 'Off Shift'
@@ -154,9 +215,29 @@ new class extends Component {
             $leaves = $leaves->merge($shiftRecords);
         }
 
-        $this->leaves = $leaves->sortByDesc(function ($item) {
+        $sorted = $leaves->sortByDesc(function ($item) {
             return $item['start_date'];
         })->values();
+
+        $hasMore = $sorted->count() > $this->perPage;
+        $page = $sorted->take($this->perPage)->values();
+        $this->leaves = $page;
+
+        // Build the cursor for the next page: boundary date + records already shown on that date
+        if ($hasMore && $page->isNotEmpty()) {
+            $last = $page->last();
+            $boundary = $last['start_date']?->format('Y-m-d') ?? '1900-01-01';
+            $seenNext = ($cursorDate === $boundary) ? ($this->cursor['seen'] ?? []) : [];
+            foreach ($page as $item) {
+                $date = $item['start_date']?->format('Y-m-d') ?? '1900-01-01';
+                if ($date === $boundary) {
+                    $seenNext[] = ($item['type'] === 'leave' ? 'leave-' : 'emp-') . $item['id'];
+                }
+            }
+            $this->nextCursor = ['date' => $boundary, 'seen' => array_values(array_unique($seenNext))];
+        } else {
+            $this->nextCursor = null;
+        }
     }
 
     public function resetForm()
@@ -595,6 +676,17 @@ new class extends Component {
                 @endforelse
                 </tbody>
             </table>
+        </div>
+
+        <div class="d-flex justify-content-end align-items-center gap-2 mt-3">
+            <button type="button" class="btn btn-outline-primary btn-sm"
+                    wire:click="previousPage" @if(empty($prevCursors)) disabled @endif>
+                Previous
+            </button>
+            <button type="button" class="btn btn-outline-primary btn-sm"
+                    wire:click="nextPage" @if(!$nextCursor) disabled @endif>
+                Next
+            </button>
         </div>
 
         {{-- MODAL --}}

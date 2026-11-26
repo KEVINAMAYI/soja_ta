@@ -40,6 +40,7 @@ beforeEach(function () {
     Schema::create('shifts', function (Blueprint $table) {
         $table->id();
         $table->string('name');
+        $table->decimal('duration_hours', 8, 2)->default(8);
         $table->string('pattern_type');
         $table->json('pattern_days');
         $table->string('shift_type');
@@ -55,6 +56,15 @@ beforeEach(function () {
         $table->date('end_date');
         $table->decimal('num_of_days', 8, 2)->nullable();
         $table->json('leave_days')->nullable();
+        $table->timestamps();
+    });
+    Schema::create('leave_days', function (Blueprint $table) {
+        $table->id();
+        $table->unsignedBigInteger('leave_id');
+        $table->date('date');
+        $table->decimal('hours', 8, 2)->default(0);
+        $table->string('day_part')->nullable();
+        $table->boolean('is_holiday')->default(false);
         $table->timestamps();
     });
     Schema::create('work_locations', function (Blueprint $table) {
@@ -141,7 +151,7 @@ test('sub-day leave allows a persisted check-in and seeding does not erase it', 
     ($this->seedAttendance)();
     // SQLite does not truncate Eloquent datetimes for MySQL DATE columns.
     DB::table('attendances')->update(['date' => '2026-11-17']);
-    expect(Attendance::sole()->status)->toBe('unchecked_in');
+    expect(Attendance::sole()->status)->toBe('half_day_leave');
 
     $response = ($this->checkIn)();
     $this->assertSame(201, $response->getStatusCode(), $response->getContent());
@@ -155,8 +165,14 @@ test('sub-day leave allows a persisted check-in and seeding does not erase it', 
         ->and(Attendance::sole()->check_in_time)->not->toBeNull();
 })->with(['0.01', '0.50', '0.99']);
 
-test('one day or longer and unknown leave durations still block check-in', function (?string $days) {
-    checkInLeave(['num_of_days' => $days]);
+test('full-day leave entries block check-in regardless of the total leave duration', function (?string $days) {
+    checkInLeave([
+        'num_of_days' => $days,
+        'leave_days' => [
+            ['date' => '2026-11-17', 'day_part' => 'FULL_DAY', 'hours' => '8.00', 'is_holiday' => false],
+        ],
+    ]);
+    DB::table('employees')->where('id', 1)->update(['shift_status' => 'on_shift']);
 
     expect(($this->checkIn)()->getStatusCode())->toBe(403)
         ->and(Attendance::count())->toBe(0);
@@ -175,7 +191,12 @@ test('partial leave does not bypass off-shift or sick-off restrictions', functio
 
 test('partial leave does not bypass overlapping full-day leave', function () {
     checkInLeave();
-    checkInLeave(['num_of_days' => '1.00']);
+    checkInLeave([
+        'num_of_days' => '1.00',
+        'leave_days' => [
+            ['date' => '2026-11-17', 'day_part' => 'FULL_DAY', 'hours' => '8.00', 'is_holiday' => false],
+        ],
+    ]);
 
     expect(($this->checkIn)()->getStatusCode())->toBe(403)
         ->and(Attendance::count())->toBe(0);
@@ -213,5 +234,5 @@ test('biometric punches follow the same sub-day leave rule', function (string $d
         ->and($result['check_in']->format('H:i:s'))->toBe('08:00:00');
 })->with([
     ['0.50', 'missed_clockout'],
-    ['1.00', 'not_scheduled'],
+    ['1.00', 'missed_clockout'],
 ]);

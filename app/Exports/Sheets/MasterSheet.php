@@ -35,16 +35,18 @@ use PhpOffice\PhpSpreadsheet\Style\Color;
  * Q  Total Hours Worked
  * R  OT 1
  * S  OT 2
- * T  Absent / Lost Hours
- * U  Exceptions
+ * T  Annual Leave / Gate Pass Approved
+ * U  Absent / Lost Hours
  * V  Interpretation
+ * W  Total Hours Worked Adjustment
+ * X  Absent / Lost Hours Adjustment
  */
 class MasterSheet implements FromArray, WithTitle, WithStyles, WithColumnWidths
 {
     use TaSheetHelpers;
 
-    private const LAST_COL = 'V';
-    private const TOTAL_COLS = 22;
+    private const LAST_COL = 'X';
+    private const TOTAL_COLS = 26;
 
     private array $shiftCache = [];
 
@@ -72,8 +74,8 @@ class MasterSheet implements FromArray, WithTitle, WithStyles, WithColumnWidths
             'E' => 18, 'F' => 14, 'G' => 18, 'H' => 10,
             'I' => 11, 'J' => 11, 'K' => 11, 'L' => 11,
             'M' => 11, 'N' => 11, 'O' => 11, 'P' => 10,
-            'Q' => 11, 'R' => 9,  'S' => 9,  'T' => 11,
-            'U' => 26, 'V' => 26,
+            'Q' => 12, 'R' => 9,  'S' => 9,  'T' => 26,
+            'U' => 12, 'V' => 26, 'W' => 17, 'X' => 17,
         ];
     }
 
@@ -104,12 +106,17 @@ class MasterSheet implements FromArray, WithTitle, WithStyles, WithColumnWidths
             "Total Hours\nWorked",              // Q
             "OT 1",                             // R
             "OT 2",                             // S
-            "Absent /\nLost Hours",             // T
-            "Exceptions\n(Gate Passes, Leave)", // U
+            "Annual Leave / Gate Pass\nApproved", // T
+            "Absent /\nLost Hours",             // U
             "Interpretation",                   // V
+            "Total Hours Worked\nAdjustment (hrs)", // W
+            "Absent / Lost Hours\nAdjustment (hrs)", // X
+            "System Worked Hours\n(Base)",       // Y — hidden formula input
+            "System Lost Hours\n(Base)",         // Z — hidden formula input
         ];
 
-        foreach ($this->records as $r) {
+        foreach ($this->records as $index => $r) {
+            $row = $index + 4;
             $emp = $r->employee ?? null;
             $shift = $this->resolveShiftObject($r, $this->shiftCache);
 
@@ -153,12 +160,16 @@ class MasterSheet implements FromArray, WithTitle, WithStyles, WithColumnWidths
                         default                                => '9.0',
                     };
                 })(),                                               // P
-                $this->fmtHours((float)($r->worked_hours ?? 0)),   // Q
+                "=Y{$row}+W{$row}",                               // Q
                 $this->fmtHours((float)($r->ot1_hours ?? 0)),      // R
                 $this->fmtHours((float)($r->ot2_hours ?? 0)),      // S
-                $this->lostHours($r),                              // T
-                '',                                                 // U
+                $this->approvedLeaveOrGatePass($r),                // T
+                "=Z{$row}+X{$row}/24",                             // U
                 $r->interpretation ?? '',                           // V
+                '',                                                 // W — manual adjustment in decimal hours
+                '',                                                 // X — manual adjustment in decimal hours
+                (float)($r->worked_hours ?? 0),                     // Y — hidden system baseline
+                $this->lostHoursExcelDuration($r),                  // Z — hidden system baseline
             ];
         }
 
@@ -166,13 +177,18 @@ class MasterSheet implements FromArray, WithTitle, WithStyles, WithColumnWidths
         $de = 3 + count($this->records);
         $out[] = [
             'TOTALS',
-            '', '', '', '', '', '', '', '', '', '', '', '', '',  // B–O
+            ...array_fill(0, 14, ''), // B–O
             "=SUM(P{$ds}:P{$de})",  // P
             "=SUM(Q{$ds}:Q{$de})",  // Q
             "=SUM(R{$ds}:R{$de})",  // R
             "=SUM(S{$ds}:S{$de})",  // S
-            "=SUM(T{$ds}:T{$de})",  // T
-            '', '',                  // U V
+            '',                      // T
+            "=SUM(U{$ds}:U{$de})",  // U
+            '',                      // V
+            "=SUM(W{$ds}:W{$de})",  // W
+            "=SUM(X{$ds}:X{$de})",  // X
+            "=SUM(Y{$ds}:Y{$de})",  // Y
+            "=SUM(Z{$ds}:Z{$de})",  // Z
         ];
 
         return $out;
@@ -210,12 +226,16 @@ class MasterSheet implements FromArray, WithTitle, WithStyles, WithColumnWidths
                      'P3:P3' => '7F3F98',
                      'Q3:Q3' => '4472C4',
                      'R3:S3' => 'C55A11',
-                     'T3:T3' => 'C00000',
-                     'U3:U3' => '833C00',
+                     'T3:T3' => '833C00',
+                     'U3:U3' => 'C00000',
                      'V3:V3' => '404040',
+                     'W3:X3' => 'BF9000',
                  ] as $range => $color) {
             $sheet->getStyle($range)->applyFromArray($this->hdrStyle($color));
         }
+
+        $sheet->getColumnDimension('Y')->setVisible(false);
+        $sheet->getColumnDimension('Z')->setVisible(false);
 
         for ($row = 4; $row <= $lastDataRow; $row++) {
             $sheet->getRowDimension($row)->setRowHeight(18);
@@ -227,7 +247,14 @@ class MasterSheet implements FromArray, WithTitle, WithStyles, WithColumnWidths
 
             $sheet->getStyle("A{$row}:{$lastCol}{$row}")->applyFromArray($this->dataStyle('center'));
             $sheet->getStyle("D{$row}:F{$row}")->getAlignment()->setHorizontal(Alignment::HORIZONTAL_LEFT);
-            $sheet->getStyle("U{$row}")->getAlignment()->setHorizontal(Alignment::HORIZONTAL_LEFT);
+            $sheet->getStyle("T{$row}")->getAlignment()->setHorizontal(Alignment::HORIZONTAL_LEFT);
+            $sheet->getStyle("W{$row}:X{$row}")->applyFromArray([
+                'fill' => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => 'FFF2CC']],
+            ]);
+
+            $sheet->getStyle("Q{$row}")->getNumberFormat()->setFormatCode('0.00');
+            $sheet->getStyle("U{$row}")->getNumberFormat()->setFormatCode('[h]:mm');
+            $sheet->getStyle("W{$row}:X{$row}")->getNumberFormat()->setFormatCode('0.00;[Red]-0.00');
 
             $empType = (string)$sheet->getCell("B{$row}")->getValue();
             if ($empType) {
@@ -241,9 +268,9 @@ class MasterSheet implements FromArray, WithTitle, WithStyles, WithColumnWidths
                 $sheet->getStyle("V{$row}")->applyFromArray($this->badgeStyle($bg, $fg));
             }
 
-            $lostVal = $sheet->getCell("T{$row}")->getValue();
-            if (is_numeric($lostVal) && (float)$lostVal > 0) {
-                $sheet->getStyle("T{$row}")->getFont()->setBold(true)->getColor()->setRGB('C00000');
+            $lostVal = (float)$sheet->getCell("Z{$row}")->getValue();
+            if ($lostVal > 0) {
+                $sheet->getStyle("U{$row}")->getFont()->setBold(true)->getColor()->setRGB('C00000');
             }
         }
 
@@ -253,17 +280,42 @@ class MasterSheet implements FromArray, WithTitle, WithStyles, WithColumnWidths
             'fill' => ['fillType' => Fill::FILL_SOLID, 'startColor' => ['rgb' => '1F3864']],
             'alignment' => ['horizontal' => Alignment::HORIZONTAL_CENTER, 'vertical' => Alignment::VERTICAL_CENTER],
         ]);
-        foreach (['P', 'Q', 'R', 'S', 'T'] as $col) {
+        foreach (['P', 'Q', 'R', 'S', 'U', 'W', 'X'] as $col) {
             $sheet->getStyle("{$col}{$totalRow}")->getFill()
                 ->setFillType(Fill::FILL_SOLID)->getStartColor()->setRGB('D9E1F2');
             $sheet->getStyle("{$col}{$totalRow}")->getFont()
                 ->setColor(new Color('000000'))->setBold(true);
         }
+        $sheet->getStyle("Q{$totalRow}")->getNumberFormat()->setFormatCode('0.00');
+        $sheet->getStyle("U{$totalRow}")->getNumberFormat()->setFormatCode('[h]:mm');
+        $sheet->getStyle("W{$totalRow}:X{$totalRow}")->getNumberFormat()->setFormatCode('0.00;[Red]-0.00');
         $sheet->getRowDimension($totalRow)->setRowHeight(20);
 
         $sheet->freezePane('A4');
         $sheet->setAutoFilter("A3:{$lastCol}3");
 
         return [];
+    }
+
+    private function approvedLeaveOrGatePass($record): string
+    {
+        return match ($record->status ?? '') {
+            'on_leave' => 'Annual Leave – Approved',
+            'sick_leave' => 'Sick Leave – Approved',
+            'sick_off' => 'Sick Day – Approved',
+            'gate_pass' => 'Gate Pass – ' . (($record->exception_note ?? '') ?: 'Approved'),
+            default => '',
+        };
+    }
+
+    private function lostHoursExcelDuration($record): float
+    {
+        $hours = $this->lostHours($record);
+        if (str_contains($hours, ':')) {
+            [$wholeHours, $minutes] = array_map('intval', explode(':', $hours, 2));
+            return (($wholeHours * 60) + $minutes) / 1440;
+        }
+
+        return (float)$hours / 24;
     }
 }
