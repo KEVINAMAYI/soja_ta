@@ -61,6 +61,7 @@ Route::middleware(['auth'])->prefix('admin')->group(function () {
 
     //checkin-requests
     Volt::route('/checkin-requests', 'admin.checkin-requests.index')->name('checkin-requests.index');
+    Volt::route('/time-exception-requests', 'admin.time-exception-requests.index')->name('time-exception-requests.index');
 
 });
 
