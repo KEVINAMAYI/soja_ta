@@ -30,6 +30,9 @@ use Throwable;
  *
  * Run once with:
  *   php artisan db:seed --class=LeaveAttendanceBackfillSeeder
+ *
+ * Dry run (reports counts, writes nothing):
+ *   DRY_RUN=1 php artisan db:seed --class=LeaveAttendanceBackfillSeeder
  */
 class LeaveAttendanceBackfillSeeder extends Seeder
 {
@@ -43,8 +46,16 @@ class LeaveAttendanceBackfillSeeder extends Seeder
 
     private int $skipped = 0;
 
+    private bool $dryRun = false;
+
     public function run(): void
     {
+        $this->dryRun = filter_var(env('DRY_RUN', false), FILTER_VALIDATE_BOOL);
+
+        if ($this->dryRun) {
+            $this->command?->warn('DRY RUN: no attendance records will be written.');
+        }
+
         $today = now()->toDateString();
 
         Leave::with(['employee.shift', 'dayEntries'])
@@ -63,8 +74,11 @@ class LeaveAttendanceBackfillSeeder extends Seeder
                 }
             });
 
+        $label = $this->dryRun ? 'Leave attendance backfill DRY RUN' : 'Leave attendance backfill complete';
+        $verb = $this->dryRun ? 'would be ' : '';
+
         $this->command?->info(
-            "Leave attendance backfill complete: {$this->created} created, {$this->updated} updated, {$this->skipped} left as-is."
+            "{$label}: {$this->created} {$verb}created, {$this->updated} {$verb}updated, {$this->skipped} left as-is."
         );
     }
 
@@ -109,7 +123,9 @@ class LeaveAttendanceBackfillSeeder extends Seeder
             ]);
 
             if ($attendance->isDirty()) {
-                $attendance->save();
+                if (! $this->dryRun) {
+                    $attendance->save();
+                }
                 $isNew ? $this->created++ : $this->updated++;
             }
         }
