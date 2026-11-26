@@ -525,3 +525,56 @@ Steps 1–5 were run live end-to-end on 2026-07-03 as `amayi@identigate.co.ke`
 8. Repeat step 4 with a leave type whose balance is exhausted → confirm `422`
    with `data.requested_days` / `data.remaining_days`.
 9. `GET /leaves/{leave_id}/cancel` → clean up any leave created purely for testing.
+
+---
+
+# Time Exception API
+
+All endpoints below require the same Sanctum bearer token as the leave API.
+The employee and organization are taken from the authenticated user's employee
+profile; they are not accepted from request input.
+
+## `POST /time-exceptions/request`
+
+Submit a late-arrival or early-leave request. The organization's time exception
+policy is applied to advance notice, monthly limits, and emergency request types.
+
+```json
+{
+  "type": "late_arrival",
+  "date": "2026-12-10",
+  "time": "09:30",
+  "request_type": "Medical emergency",
+  "reason": "Medical appointment"
+}
+```
+
+`type` is `late_arrival` or `early_leave`; `time` uses `HH:mm`. `request_type`
+is optional and must match a type configured in Attendance Settings. A configured
+emergency type receives the policy's emergency handling. Response includes the
+request status and active approval level; emergency requests also include the
+`emergency_proof_due_at` deadline configured by the organization.
+
+## `GET /time-exceptions/my-requests`
+
+Returns the authenticated employee's own requests. Supports optional
+`status=pending|approved|rejected`, `per_page` (1–100), and normal pagination.
+
+## `GET /time-exceptions`
+
+Returns requests visible to the authenticated user. Users with `view-employees`
+or `approve-leave-requests` can see all organization requests; other approvers
+see only pending requests assigned to their current approval level. Supports
+the same status and pagination parameters.
+
+## `GET /time-exceptions/{id}`
+
+Returns one request with approval history. Employees can view their own request;
+other users must have organization-wide visibility or be an assigned approver.
+
+## `POST /time-exceptions/{id}/approve` and `POST /time-exceptions/{id}/reject`
+
+Actions are available to the approver assigned at the active level in the
+organization's leave approval settings. Rejection requires a `notes` value;
+approval accepts optional `notes`. Approval advances through configured levels
+and sends email notifications to approvers and the employee.
