@@ -177,6 +177,11 @@
                         ->count();
 
                     $user = auth()->user();
+                    $canSeeTimeExceptionRequests = $user->can('view-employees')
+                        || $user->can('approve-leave-requests')
+                        || ($user->employee
+                            && app(\App\Services\TimeExceptionApprovalService::class)
+                                ->hasAnyPendingApprovalFor($user, $user->employee->organization_id));
 
                     $canSeeLeaveRequests = $user->can('view-employees')
                         || $user->can('approve-leave-requests')
@@ -193,7 +198,9 @@
                         $overviewActive = request()->routeIs('dashboard');
                         $workforceActive = (request()->routeIs('employees.index') && request()->query('type') === 'student')
                             || (request()->routeIs('employees.index') && request()->query('type') === 'staff');
-                        $timeAttendanceActive = request()->routeIs('attendance.index') || request()->routeIs('checkin-requests.index');
+                        $timeAttendanceActive = request()->routeIs('attendance.index')
+                            || request()->routeIs('checkin-requests.index')
+                            || request()->routeIs('time-exception-requests.index');
                         $eventsActive = request()->routeIs('special-activities.index');
                         $reportsActive = request()->routeIs('reports.*');
                     @endphp
@@ -248,7 +255,7 @@
                             </li>
                         @endcanany
 
-                        @canany(['view-school-attendance', 'approve-checkin-requests'])
+                        @if($user->canAny(['view-school-attendance', 'view-employees', 'approve-checkin-requests', 'approve-leave-requests']) || $canSeeTimeExceptionRequests)
                             <li class="sidebar-section {{ $timeAttendanceActive ? 'open' : '' }}">
                                 <button type="button" class="sidebar-section-header">
                                     <span>Time and attendance</span>
@@ -277,9 +284,19 @@
                                             </a>
                                         </li>
                                     @endcan
+
+                                    @if($canSeeTimeExceptionRequests)
+                                        <li class="sidebar-item">
+                                            <a class="sidebar-link {{ request()->routeIs('time-exception-requests.index') ? 'active' : '' }}"
+                                               href="{{ route('time-exception-requests.index') }}">
+                                                <iconify-icon icon="mdi:clock-alert-outline"></iconify-icon>
+                                                <span class="hide-menu">Exception Requests</span>
+                                            </a>
+                                        </li>
+                                    @endif
                                 </ul>
                             </li>
-                        @endcanany
+                        @endif
 
                         @can('manage-special-activities')
                             <li class="sidebar-section {{ $eventsActive ? 'open' : '' }}">
@@ -330,6 +347,7 @@
                         $timeAttendanceActive = request()->routeIs('shifts.coverage')
                             || request()->routeIs('attendance.index')
                             || request()->routeIs('checkin-requests.index')
+                            || request()->routeIs('time-exception-requests.index')
                             || request()->routeIs('timesheet.index');
                         $leaveActive = request()->routeIs('leaves.index') || request()->routeIs('leave-balances.index');
                         $reportsActive = request()->routeIs('reports.detailed')
@@ -388,7 +406,7 @@
                             </li>
                         @endcan
 
-                        @canany(['view-employees', 'view-all-attendance', 'approve-checkin-requests'])
+                        @if($user->canAny(['view-employees', 'view-all-attendance', 'approve-checkin-requests', 'approve-leave-requests']) || $canSeeTimeExceptionRequests)
                             <li class="sidebar-section {{ $timeAttendanceActive ? 'open' : '' }}">
                                 <button type="button" class="sidebar-section-header">
                                     <span>Time and attendance</span>
@@ -404,6 +422,16 @@
                                             </a>
                                         </li>
                                     @endcan
+
+                                    @if($canSeeTimeExceptionRequests)
+                                        <li class="sidebar-item">
+                                            <a class="sidebar-link {{ request()->routeIs('time-exception-requests.index') ? 'active' : '' }}"
+                                               href="{{ route('time-exception-requests.index') }}">
+                                                <iconify-icon icon="mdi:clock-alert-outline"></iconify-icon>
+                                                <span class="hide-menu">Exception Requests</span>
+                                            </a>
+                                        </li>
+                                    @endif
 
                                     @can('view-all-attendance')
                                         <li class="sidebar-item">
@@ -439,7 +467,7 @@
                                     @endcan
                                 </ul>
                             </li>
-                        @endcanany
+                        @endif
 
                         @if($canSeeLeaveRequests || $user->can('approve-leave-requests'))
                             <li class="sidebar-section {{ $leaveActive ? 'open' : '' }}">
