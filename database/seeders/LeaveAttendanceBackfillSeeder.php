@@ -31,7 +31,7 @@ use Throwable;
  * Run once with:
  *   php artisan db:seed --class=LeaveAttendanceBackfillSeeder
  *
- * Dry run (reports counts, writes nothing):
+ * Dry run (reports each proposed change and counts, writes nothing):
  *   DRY_RUN=1 php artisan db:seed --class=LeaveAttendanceBackfillSeeder
  */
 class LeaveAttendanceBackfillSeeder extends Seeder
@@ -123,12 +123,43 @@ class LeaveAttendanceBackfillSeeder extends Seeder
             ]);
 
             if ($attendance->isDirty()) {
+                if ($this->dryRun) {
+                    $this->logDryRunChange($leave, $attendance, $isNew);
+                }
+
                 if (! $this->dryRun) {
                     $attendance->save();
                 }
                 $isNew ? $this->created++ : $this->updated++;
             }
         }
+    }
+
+    private function logDryRunChange(Leave $leave, Attendance $attendance, bool $isNew): void
+    {
+        $dirty = $attendance->getDirty();
+        $details = [
+            'leave_id' => $leave->id,
+            'employee_id' => $leave->employee_id,
+            'date' => $attendance->date,
+            'action' => $isNew ? 'create' : 'update',
+        ];
+
+        if ($isNew) {
+            $details['attendance_values'] = $dirty;
+        } else {
+            $details['attendance_id'] = $attendance->id;
+            $details['changes'] = [];
+
+            foreach ($dirty as $field => $value) {
+                $details['changes'][$field] = [
+                    'from' => $attendance->getOriginal($field),
+                    'to' => $value,
+                ];
+            }
+        }
+
+        $this->command?->line('DRY RUN: '.json_encode($details, JSON_UNESCAPED_SLASHES));
     }
 
     private function showsPresence(Attendance $attendance): bool
