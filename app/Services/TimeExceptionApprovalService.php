@@ -68,7 +68,13 @@ class TimeExceptionApprovalService
             'total_levels' => collect($settings['levels'])->where('enabled', true)->count(),
         ]);
 
-        return $this->openLevel($request, $firstLevel, $settings);
+        $request = $this->openLevel($request, $firstLevel, $settings);
+
+        if ($request->isPending()) {
+            $this->notifyEmployee($request->fresh(['employee.organization']), 'submitted');
+        }
+
+        return $request;
     }
 
     public function canAct(TimeExceptionRequest $request, User $actor): bool
@@ -80,12 +86,12 @@ class TimeExceptionApprovalService
 
     public function action(TimeExceptionRequest $request, User $actor, string $action, ?string $notes = null): TimeExceptionRequest
     {
-        if (!$request->isPending()) {
+        if (! $request->isPending()) {
             throw new \RuntimeException('This request has already been resolved.');
         }
 
         $activeLog = $request->activeApprovalLog;
-        if (!$activeLog || !$this->matchesApprover($actor, $activeLog)) {
+        if (! $activeLog || ! $this->matchesApprover($actor, $activeLog)) {
             throw new \RuntimeException('You are not authorized to action this approval level.');
         }
 
@@ -105,7 +111,10 @@ class TimeExceptionApprovalService
                 ]);
             });
 
-            $this->notifyEmployee($request->fresh(['employee.organization']), 'rejected', $notes);
+            $request = $request->fresh(['employee.organization']);
+            $this->notifyApproverDecision($request, $actor, 'rejected', $notes, ['status' => 'rejected']);
+            $this->notifyEmployee($request, 'rejected', $notes);
+
             return $request->fresh(['employee', 'approvalLogs']);
         }
 
@@ -114,13 +123,28 @@ class TimeExceptionApprovalService
             $activeLog->update(['actioned_user_ids' => $actionedIds]);
 
             if (count($actionedIds) < count($activeLog->approver_user_ids ?? [])) {
+                $this->notifyApproverDecision($request, $actor, 'approved', $notes, [
+                    'status' => 'pending',
+                    'approvalsReceived' => count($actionedIds),
+                    'approvalsNeeded' => count($activeLog->approver_user_ids ?? []),
+                ]);
+                $this->notifyEmployee(
+                    $request->fresh(['employee.organization']),
+                    'approval_progress',
+                    $notes,
+                    [
+                        'approvalsReceived' => count($actionedIds),
+                        'approvalsNeeded' => count($activeLog->approver_user_ids ?? []),
+                    ],
+                );
+
                 return $request->fresh(['employee', 'approvalLogs']);
             }
         }
 
         $settings = LeaveApprovalSettings::get($request->organization_id, $request->department_id);
 
-        return DB::transaction(function () use ($request, $activeLog, $actor, $notes, $settings) {
+        $updatedRequest = DB::transaction(function () use ($request, $activeLog, $actor, $notes, $settings) {
             $activeLog->update([
                 'status' => 'approved',
                 'closed_at' => now(),
@@ -143,13 +167,41 @@ class TimeExceptionApprovalService
 
             return $request->fresh(['employee', 'approvalLogs']);
         });
+
+        $this->notifyApproverDecision(
+            $updatedRequest->fresh(['employee.organization']),
+            $actor,
+            'approved',
+            $notes,
+            [
+                'status' => $updatedRequest->status,
+                'approvedLevel' => $activeLog->level_number,
+                'currentLevel' => $updatedRequest->current_level,
+            ],
+        );
+
+        if ($updatedRequest->isPending()) {
+            $this->notifyEmployee(
+                $updatedRequest->fresh(['employee.organization']),
+                'in_review',
+                $notes,
+                [
+                    'approvedLevel' => $activeLog->level_number,
+                    'currentLevel' => $updatedRequest->current_level,
+                    'totalLevels' => $updatedRequest->total_levels,
+                ],
+            );
+        }
+
+        return $updatedRequest;
     }
 
     private function openLevel(TimeExceptionRequest $request, int $level, array $settings): TimeExceptionRequest
     {
         $config = $settings['levels'][$level - 1] ?? null;
-        if (!$config || empty($config['enabled'])) {
+        if (! $config || empty($config['enabled'])) {
             $nextLevel = $this->nextLevel($request, $level, $settings);
+
             return $nextLevel ? $this->openLevel($request, $nextLevel, $settings) : $this->approveWithoutFurtherLevel($request);
         }
 
@@ -164,7 +216,7 @@ class TimeExceptionApprovalService
             $approverUserId = $supervisor?->user_id;
             $approverRole = $supervisor?->job_title_id ?? $sourceEmployee?->reports_to_job_title_id;
 
-            if (!$approverRole && !$approverUserId) {
+            if (! $approverRole && ! $approverUserId) {
                 if ($level > 1) {
                     return $this->approveWithoutFurtherLevel($request);
                 }
@@ -176,11 +228,11 @@ class TimeExceptionApprovalService
                 static fn ($id) => is_numeric($id) ? (int) $id : null,
                 $config['approver_user_ids'] ?? []
             ))));
-            if (!$approverUserIds && !empty($config['approver_user_id']) && is_numeric($config['approver_user_id'])) {
+            if (! $approverUserIds && ! empty($config['approver_user_id']) && is_numeric($config['approver_user_id'])) {
                 $approverUserIds[] = (int) $config['approver_user_id'];
             }
 
-            if (!$approverUserIds) {
+            if (! $approverUserIds) {
                 return $this->rejectWithoutApprover($request);
             }
             $approverUserId = $approverUserIds[0];
@@ -208,7 +260,7 @@ class TimeExceptionApprovalService
     private function nextLevel(TimeExceptionRequest $request, int $fromLevel, array $settings): ?int
     {
         $current = $settings['levels'][$fromLevel - 1] ?? null;
-        if ($current && !empty($current['enabled']) && $current['approver_type'] === 'role') {
+        if ($current && ! empty($current['enabled']) && $current['approver_type'] === 'role') {
             if ($fromLevel >= 3) {
                 return null;
             }
@@ -217,7 +269,7 @@ class TimeExceptionApprovalService
         }
 
         for ($index = $fromLevel; $index < 3; $index++) {
-            if (!empty($settings['levels'][$index]['enabled'])) {
+            if (! empty($settings['levels'][$index]['enabled'])) {
                 return $index + 1;
             }
         }
@@ -280,15 +332,15 @@ class TimeExceptionApprovalService
             $recipients = $employees->pluck('email')->filter()->all();
         }
 
-        if (!empty($config['notify_email'])) {
+        if (! empty($config['notify_email'])) {
             $recipients = array_merge($recipients, array_filter($config['notify_email_addresses'] ?? []));
         }
 
         foreach (array_unique($recipients) as $email) {
-            Notification::route('mail', $email)->notify(new TimeExceptionNotification($request, 'requested'));
+            Notification::route('mail', $email)->notify(new TimeExceptionNotification($request, 'requested', null, 'approver'));
         }
 
-        if (!$recipients) {
+        if (! $recipients) {
             Log::warning('No email recipients found for time exception approval', [
                 'time_exception_request_id' => $request->id,
                 'level' => $log->level_number,
@@ -296,19 +348,55 @@ class TimeExceptionApprovalService
         }
     }
 
-    private function notifyEmployee(TimeExceptionRequest $request, string $event, ?string $comment = null): void
-    {
+    private function notifyApproverDecision(
+        TimeExceptionRequest $request,
+        User $approver,
+        string $decision,
+        ?string $comment = null,
+        array $context = [],
+    ): void {
+        if (! $approver->email) {
+            Log::warning('No email found for time exception approver', [
+                'time_exception_request_id' => $request->id,
+                'approver_id' => $approver->id,
+            ]);
+
+            return;
+        }
+
+        Notification::route('mail', $approver->email)->notify(new TimeExceptionNotification(
+            $request,
+            'decision_recorded',
+            $comment,
+            'approver',
+            ['decision' => $decision] + $context,
+        ));
+    }
+
+    private function notifyEmployee(
+        TimeExceptionRequest $request,
+        string $event,
+        ?string $comment = null,
+        array $context = [],
+    ): void {
         $request->loadMissing('employee.user');
         $email = $request->employee?->email ?? $request->employee?->user?->email;
 
-        if (!$email) {
+        if (! $email) {
             Log::warning('No email found for time exception requester', [
                 'time_exception_request_id' => $request->id,
                 'employee_id' => $request->employee_id,
             ]);
+
             return;
         }
 
-        Notification::route('mail', $email)->notify(new TimeExceptionNotification($request, $event, $comment));
+        Notification::route('mail', $email)->notify(new TimeExceptionNotification(
+            $request,
+            $event,
+            $comment,
+            'employee',
+            $context,
+        ));
     }
 }
