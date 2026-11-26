@@ -33,6 +33,12 @@ use Throwable;
  *
  * Dry run (reports each proposed change and counts, writes nothing):
  *   DRY_RUN=1 php artisan db:seed --class=LeaveAttendanceBackfillSeeder
+ *
+ * Create missing attendance rows only (never updates existing rows):
+ *   CREATE_ONLY=1 php artisan db:seed --class=LeaveAttendanceBackfillSeeder
+ *
+ * Dry run of create-only mode:
+ *   DRY_RUN=1 CREATE_ONLY=1 php artisan db:seed --class=LeaveAttendanceBackfillSeeder
  */
 class LeaveAttendanceBackfillSeeder extends Seeder
 {
@@ -48,12 +54,19 @@ class LeaveAttendanceBackfillSeeder extends Seeder
 
     private bool $dryRun = false;
 
+    private bool $createOnly = false;
+
     public function run(): void
     {
         $this->dryRun = filter_var(env('DRY_RUN', false), FILTER_VALIDATE_BOOL);
+        $this->createOnly = filter_var(env('CREATE_ONLY', false), FILTER_VALIDATE_BOOL);
 
         if ($this->dryRun) {
             $this->command?->warn('DRY RUN: no attendance records will be written.');
+        }
+
+        if ($this->createOnly) {
+            $this->command?->warn('CREATE ONLY: existing attendance records will not be updated.');
         }
 
         $today = now()->toDateString();
@@ -105,6 +118,11 @@ class LeaveAttendanceBackfillSeeder extends Seeder
                 'employee_id' => $leave->employee_id,
                 'date' => $date,
             ]);
+
+            if ($this->createOnly && $attendance->exists) {
+                $this->skipped++;
+                continue;
+            }
 
             // Already marked present that day — leave it as is, even for a full leave day.
             if ($attendance->exists && $this->showsPresence($attendance)) {
