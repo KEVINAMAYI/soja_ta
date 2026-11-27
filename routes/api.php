@@ -64,6 +64,7 @@ Route::middleware(['auth:sanctum'])->group(function () {
 
     Route::prefix('time-exceptions')->group(function () {
         Route::post('/request', [TimeExceptionController::class, 'store']);
+        Route::get('/request-types', [TimeExceptionController::class, 'requestTypes']);
         Route::get('/my-requests', [TimeExceptionController::class, 'myRequests']);
         Route::get('/', [TimeExceptionController::class, 'index']);
         Route::get('/{id}', [TimeExceptionController::class, 'show']);

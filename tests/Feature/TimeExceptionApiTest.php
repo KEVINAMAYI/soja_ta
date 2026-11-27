@@ -137,6 +137,17 @@ test('employee can submit and view a request that follows the configured leave a
     );
 });
 
+test('employee can retrieve configured time exception request types', function () {
+    Sanctum::actingAs($this->employeeUser);
+
+    $this->getJson('/api/time-exceptions/request-types')
+        ->assertOk()
+        ->assertJsonPath('data.0.name', 'Medical emergency')
+        ->assertJsonPath('data.0.emergency', true)
+        ->assertJsonPath('data.2.name', 'Personal errand')
+        ->assertJsonPath('data.2.emergency', false);
+});
+
 test('time exception emails distinguish request types and keep employee QR codes private', function () {
     $this->employee->update(['qr_code' => 'EMP42']);
     $request = TimeExceptionRequest::create([

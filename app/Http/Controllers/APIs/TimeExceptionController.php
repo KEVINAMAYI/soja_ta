@@ -13,6 +13,22 @@ use Illuminate\Support\Facades\Validator;
 
 class TimeExceptionController extends Controller
 {
+    public function requestTypes(Request $request)
+    {
+        $employee = $request->user()->employee;
+        if (!$employee) {
+            return response()->json(['code' => 1003, 'message' => 'No employee profile found.'], 404);
+        }
+
+        $policy = TimeExceptionPolicy::get($employee->organization_id);
+
+        return response()->json([
+            'code' => 1000,
+            'message' => 'Time exception request types retrieved successfully.',
+            'data' => array_values($policy['request_types'] ?? []),
+        ]);
+    }
+
     public function store(Request $request)
     {
         $employee = $request->user()->employee;
