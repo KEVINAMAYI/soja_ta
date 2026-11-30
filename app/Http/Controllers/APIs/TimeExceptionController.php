@@ -41,7 +41,7 @@ class TimeExceptionController extends Controller
             'type' => 'required|in:late_arrival,early_leave',
             'date' => 'required|date',
             'time' => 'required|date_format:H:i',
-            'request_type' => 'required|string|max:255|exits:',
+            'request_type' => 'required|string|max:255:',
             'reason' => 'required|string|max:2000',
             'is_emergency' => 'sometimes|boolean',
         ]);
