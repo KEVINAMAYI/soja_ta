@@ -2,6 +2,7 @@
 
 use App\Exports\Sheets\MasterSheet;
 use App\Models\Attendance;
+use App\Services\InterpretationService;
 
 uses(Tests\TestCase::class);
 
@@ -24,7 +25,7 @@ function makeMasterAttendanceRecord(string $status, array $attributes = []): Att
 }
 
 test('master sheet places approval before lost hours and keeps hour totals formula-driven', function () {
-    $leave = makeMasterAttendanceRecord('on_leave');
+    $leave = makeMasterAttendanceRecord('on_leave', ['leave_type' => 'Maternity Leave']);
     $gatePass = makeMasterAttendanceRecord('gate_pass', [
         'exception_note' => 'Approved for appointment',
         'lost_minutes' => 95,
@@ -33,9 +34,9 @@ test('master sheet places approval before lost hours and keeps hour totals formu
     $rows = (new MasterSheet([$leave, $gatePass], '2026-11-25', '2026-11-25'))->array();
 
     expect($rows[2][18])->toBe('OT 2');
-    expect($rows[2][19])->toBe("Annual Leave / Gate Pass\nApproved");
+    expect($rows[2][19])->toBe("Leave / Gate Pass\nApproved");
     expect($rows[2][20])->toBe("Absent /\nLost Hours");
-    expect($rows[3][19])->toBe('Annual Leave – Approved');
+    expect($rows[3][19])->toBe('Maternity Leave – Approved');
     expect($rows[4][19])->toBe('Gate Pass – Approved for appointment');
     expect($rows[3][16])->toBe('=Y4+W4');
     expect($rows[3][20])->toBe('=Z4+X4/24');
@@ -58,4 +59,16 @@ test('master sheet hides system baselines while keeping adjustment columns visib
     expect($worksheet->getColumnDimension('X')->getVisible())->toBeTrue();
     expect($worksheet->getColumnDimension('Y')->getVisible())->toBeFalse();
     expect($worksheet->getColumnDimension('Z')->getVisible())->toBeFalse();
+});
+
+test('attendance interpretation includes the approved leave type when available', function () {
+    $interpreter = new InterpretationService();
+
+    expect($interpreter->interpret([
+        'status' => 'on_leave',
+        'leave_type' => 'Maternity Leave',
+    ]))->toBe('Absent with Approved Maternity Leave');
+
+    expect($interpreter->interpret(['status' => 'on_leave']))
+        ->toBe('Absent with Approved Leave');
 });

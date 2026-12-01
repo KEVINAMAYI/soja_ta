@@ -195,6 +195,7 @@ class AttendanceReportService
             ->where('employees.active', 1)
             ->whereBetween('attendances.date', [$startDate, $endDate])
             ->select('attendances.*');
+        $query->addSelect(['leave_type' => $this->actualLeaveTypeSubquery()]);
 
         if (!empty($ids)) $query->whereIn('attendances.id', $ids);
         if (!empty($departmentIds)) $query->whereIn('employees.department_id', $departmentIds);
@@ -297,6 +298,7 @@ class AttendanceReportService
             ->whereBetween('attendances.date', [$startDate, $endDate])
             ->whereIn('attendances.status', ['absent', 'unchecked_in', 'on_leave', 'sick_leave', 'sick_off'])
             ->select('attendances.*');
+        $query->addSelect(['leave_type' => $this->actualLeaveTypeSubquery()]);
 
         if (!empty($ids)) $query->whereIn('attendances.id', $ids);
         if ($departmentId) $query->where('employees.department_id', $departmentId);
@@ -310,6 +312,19 @@ class AttendanceReportService
         $records = $query->get();
         $interpreter = app(InterpretationService::class);
         return $interpreter->decorateCollection($records);
+    }
+
+    private function actualLeaveTypeSubquery(): \Illuminate\Database\Query\Builder
+    {
+        return DB::table('leaves')
+            ->select('leave_type')
+            ->where('attendances.status', 'on_leave')
+            ->whereColumn('leaves.employee_id', 'attendances.employee_id')
+            ->where('leaves.status', 'approved')
+            ->whereColumn('leaves.start_date', '<=', 'attendances.date')
+            ->whereColumn('leaves.end_date', '>=', 'attendances.date')
+            ->orderBy('leaves.id')
+            ->limit(1);
     }
 
     /**

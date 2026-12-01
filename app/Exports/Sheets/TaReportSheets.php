@@ -876,7 +876,9 @@ class AbsentSheet implements FromArray, WithTitle, WithStyles, WithColumnWidths
         }
 
         return match ($r->status ?? '') {
-            'on_leave' => 'Annual Leave – Approved',
+            'on_leave' => ($r->leave_type ?? '') !== ''
+                ? $r->leave_type . ' – Approved'
+                : 'Annual Leave – Approved',
             'sick_leave' => 'Sick Leave – Approved',
             'sick_off' => 'Sick Day – Approved',
             'gate_pass' => 'Gate Pass – ' . ($r->exception_note ?? 'Approved'),

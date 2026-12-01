@@ -35,7 +35,7 @@ use PhpOffice\PhpSpreadsheet\Style\Color;
  * Q  Total Hours Worked
  * R  OT 1
  * S  OT 2
- * T  Annual Leave / Gate Pass Approved
+ * T  Leave / Gate Pass Approved
  * U  Absent / Lost Hours
  * V  Interpretation
  * W  Total Hours Worked Adjustment
@@ -106,7 +106,7 @@ class MasterSheet implements FromArray, WithTitle, WithStyles, WithColumnWidths
             "Total Hours\nWorked",              // Q
             "OT 1",                             // R
             "OT 2",                             // S
-            "Annual Leave / Gate Pass\nApproved", // T
+            "Leave / Gate Pass\nApproved", // T
             "Absent /\nLost Hours",             // U
             "Interpretation",                   // V
             "Total Hours Worked\nAdjustment (hrs)", // W
@@ -300,7 +300,9 @@ class MasterSheet implements FromArray, WithTitle, WithStyles, WithColumnWidths
     private function approvedLeaveOrGatePass($record): string
     {
         return match ($record->status ?? '') {
-            'on_leave' => 'Annual Leave – Approved',
+            'on_leave' => ($record->leave_type ?? '') !== ''
+                ? $record->leave_type . ' – Approved'
+                : 'Annual Leave – Approved',
             'sick_leave' => 'Sick Leave – Approved',
             'sick_off' => 'Sick Day – Approved',
             'gate_pass' => 'Gate Pass – ' . (($record->exception_note ?? '') ?: 'Approved'),

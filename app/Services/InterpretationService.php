@@ -48,6 +48,11 @@ class InterpretationService
 
         // ── 1. Leave / gate-pass ─────────────────────────────────────────
         if (in_array($status, ['on_leave', 'sick_leave', 'sick_off'])) {
+            $leaveType = trim((string) $this->get($attendance, 'leave_type', ''));
+            if ($status === 'on_leave' && $leaveType !== '') {
+                return "Absent with Approved {$leaveType}";
+            }
+
             return 'Absent with Approved Leave';
         }
         if ($status === 'gate_pass') {
