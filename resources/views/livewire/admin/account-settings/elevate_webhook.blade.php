@@ -145,7 +145,7 @@ new class extends Component {
                                     </ul>
                                 @endif
                                 @php $metadata = $failure->metadata ? json_decode($failure->metadata, true, 512, JSON_THROW_ON_ERROR) : null; @endphp
-                                @if ($metadata)
+                                @if ($metadata || $failure->elevate_request_data !== null)
                                     <details class="mt-1">
                                         <summary>Details</summary>
                                         <ul class="mb-0">
@@ -171,6 +171,12 @@ new class extends Component {
                                                 </li>
                                             @endif
                                         </ul>
+                                        @if ($failure->elevate_request_data !== null)
+                                            <details>
+                                                <summary>Original request body{{ ($metadata['elevate_request_data_encoding'] ?? null) === 'base64' ? ' (base64; invalid UTF-8)' : '' }}</summary>
+                                                <pre style="white-space: pre-wrap; overflow-wrap: anywhere;">{{ $failure->elevate_request_data }}</pre>
+                                            </details>
+                                        @endif
                                     </details>
                                 @endif
                             </td>

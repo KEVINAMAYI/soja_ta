@@ -152,8 +152,18 @@ retained and summed for overall totals. Failures for nonexistent organisation
 IDs are retained for operators but are not shown to other organisations.
 
 Failure records retain source IP, HTTP status, a cause, and field validation
-errors, not secret tokens, URLs, or raw leave payloads. Unexpected server errors
-have a generic cause; use application error logs for technical diagnostics.
+errors. For requests that pass token, size and JSON content-type checks, the
+original request body is stored verbatim in `failed_elevate_webhooks.elevate_request_data`,
+including leave days and event sequence. Bodies with invalid UTF-8 are stored
+as base64, indicated by `elevate_request_data_encoding` in metadata. Previously
+stored `payload` and `payload_base64` metadata are copied into the new column by
+the migration. The five latest failures are visible to users with
+`manage-elevate-callback` for their organisation; older records remain in the
+database for reconciliation. Request URLs, query tokens and headers are not
+stored. Authentication, rate-limit, size and content-type rejections do not
+retain the body. Treat stored payloads as sensitive employee data and restrict
+database access accordingly. Existing records cannot be backfilled. Unexpected
+server errors have a generic cause; use application error logs for technical diagnostics.
 Employee lookup failures also retain metadata containing the attempted
 `ad_employee_id`, the supplied employee name, and matching employees' internal
 IDs, names, and emails (an empty list when no employee matches). Run

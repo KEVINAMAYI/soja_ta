@@ -122,6 +122,7 @@ beforeEach(function () {
         $table->string('status')->default('pending');
         $table->date('start_date');
         $table->date('end_date');
+        $table->decimal('num_of_days', 8, 2)->nullable();
         $table->date('expected_resumption')->nullable();
         $table->timestamp('cancelled_at')->nullable();
         $table->timestamps();
@@ -133,6 +134,14 @@ beforeEach(function () {
         $table->boolean('is_primary')->default(false);
         $table->timestamps();
     });
+    Schema::create('leave_types', function (Blueprint $table) {
+        $table->id();
+        $table->foreignId('organization_id')->constrained()->cascadeOnDelete();
+        $table->string('name');
+        $table->string('code');
+        $table->unique(['organization_id', 'code']);
+        $table->timestamps();
+    });
 
     DB::table('organizations')->insert([
         ['id' => 1, 'name' => 'Test', 'email' => 'one@example.test', 'phone_number' => '1'],
@@ -140,7 +149,7 @@ beforeEach(function () {
     ]);
     DB::table('employees')->insert([
         ['id' => 5555555, 'organization_id' => 1, 'department_id' => 4, 'shift_id' => 1, 'ad_employee_id' => 'AD-00555'],
-        ['id' => 222, 'organization_id' => 2, 'department_id' => 5, 'ad_employee_id' => '222'],
+        ['id' => 222, 'organization_id' => 2, 'department_id' => 5, 'shift_id' => null, 'ad_employee_id' => '222'],
     ]);
     DB::table('leaves')->insert([
         'employee_id' => 5555555, 'organization_id' => 1, 'leave_type' => 'Annual Leave',
@@ -157,6 +166,7 @@ beforeEach(function () {
     (require database_path('migrations/2026_10_28_090000_create_elevate_hr_webhooks_table.php'))->up();
     (require database_path('migrations/2026_11_04_090000_create_elevate_webhook_monitoring_tables.php'))->up();
     (require database_path('migrations/2026_11_04_100000_add_metadata_to_failed_elevate_webhooks_table.php'))->up();
+    (require database_path('migrations/2026_12_01_090000_add_elevate_request_data_to_failed_elevate_webhooks.php'))->up();
     $this->url = '/api/webhooks/elevatehr/leave/1?token='.str_repeat('a', 64);
 });
 
@@ -265,6 +275,7 @@ test('records missing AD matches without falling back to internal IDs or exclude
     expect($failure->reason)->toBe($reason)
         ->and((int) $failure->status_code)->toBe(422)
         ->and(json_decode($failure->validation_errors, true))->toBe(['leave.employee_number' => [$reason]])
+        ->and($failure->elevate_request_data)->toBe(json_encode($payload))
         ->and(json_decode($failure->metadata, true))->toBe([
             'ad_employee_id' => $employeeNumber,
             'employee_name' => 'Nikita Patidar',
@@ -787,6 +798,8 @@ test('records content type and body size rejections', function () {
     $this->postJson($this->url, ['padding' => str_repeat('x', 262145)])->assertStatus(413);
     expect(DB::table('failed_elevate_webhooks')->orderBy('id')->pluck('reason')->all())
         ->toBe(['A JSON payload is required.', 'Webhook payload is too large.']);
+    expect(DB::table('failed_elevate_webhooks')->whereNotNull('metadata')->count())->toBe(0);
+    expect(DB::table('failed_elevate_webhooks')->whereNotNull('elevate_request_data')->count())->toBe(0);
     $stats = DB::table('elevate_webhook_daily_stats')->sole();
     expect((int) $stats->received)->toBe(2)->and((int) $stats->failed)->toBe(2);
 });
@@ -811,14 +824,84 @@ test('retains failure records after the leave transaction rolls back without lea
         throw new RuntimeException('Sensitive database detail');
     });
 
-    $this->postJson($this->url, elevateHrPayload())->assertStatus(500);
+    $payload = elevateHrPayload();
+    $this->postJson($this->url, $payload)->assertStatus(500);
     $failure = DB::table('failed_elevate_webhooks')->sole();
     expect((int) $failure->status_code)->toBe(500)
         ->and($failure->reason)->toStartWith('Unexpected webhook processing error')
+        ->and($failure->elevate_request_data)->toBe(json_encode($payload))
         ->and(json_encode($failure))->not->toContain('Sensitive database detail')
         ->and(LeaveType::count())->toBe(0)
         ->and(Leave::whereNotNull('elevatehr_reference')->count())->toBe(0)
         ->and((int) DB::table('elevate_webhook_daily_stats')->sole()->failed)->toBe(1);
+});
+
+test('preserves authenticated invalid events for reconciliation and displays the escaped body', function () {
+    $payload = elevateHrPayload(['event_id' => 'invalid', 'leave' => ['employee_name' => '<script>alert(1)</script>']]);
+    $payload['extra'] = ['source' => 'elevate'];
+    $this->postJson($this->url, $payload)->assertUnprocessable();
+
+    $failure = DB::table('failed_elevate_webhooks')->sole();
+    expect($failure->elevate_request_data)->toBe(json_encode($payload))
+        ->and($failure->elevate_request_data)->not->toContain(str_repeat('a', 64));
+
+    Volt::actingAs(elevateWebhookManager())->test('admin.account-settings.elevate_webhook')
+        ->assertSee('Original request body')
+        ->assertSee('&lt;script&gt;', false)
+        ->assertDontSee('<script>alert(1)</script>', false);
+});
+
+test('preserves business rule and conflicting reference failures for reconciliation', function () {
+    $invalidStatus = elevateHrPayload(['leave' => ['status' => 'PENDING']]);
+    $this->postJson($this->url, $invalidStatus)->assertUnprocessable();
+    $this->postJson($this->url, elevateHrPayload())->assertOk();
+    DB::table('employees')->insert(['id' => 333, 'organization_id' => 1, 'ad_employee_id' => '333']);
+    $conflict = elevateHrPayload(['sequence' => 20, 'leave' => ['employee_number' => '333']]);
+    $this->postJson($this->url, $conflict)->assertUnprocessable();
+
+    $failures = DB::table('failed_elevate_webhooks')->orderBy('id')->get();
+    expect($failures)->toHaveCount(2)
+        ->and($failures[0]->elevate_request_data)->toBe(json_encode($invalidStatus))
+        ->and($failures[1]->elevate_request_data)->toBe(json_encode($conflict));
+});
+
+test('a saved failed event can be replayed after resolving an employee mismatch', function () {
+    $payload = elevateHrPayload([
+        'event_type' => 'leave.partial_recall',
+        'sequence' => 25,
+        'leave' => ['employee_number' => 'AD-NEW'],
+    ]);
+    $this->postJson($this->url, $payload)->assertUnprocessable();
+    $savedBody = DB::table('failed_elevate_webhooks')->sole()->elevate_request_data;
+
+    DB::table('employees')->where('id', 5555555)->update(['ad_employee_id' => 'AD-NEW']);
+    $this->call('POST', $this->url, [], [], [], [
+        'CONTENT_TYPE' => 'application/json',
+        'HTTP_ACCEPT' => 'application/json',
+    ], $savedBody)->assertOk();
+
+    $leave = Leave::whereNotNull('elevatehr_reference')->sole();
+    expect($leave->elevatehr_sequence)->toBe(25)
+        ->and($leave->leave_days)->toBe($payload['leave']['days']);
+});
+
+test('preserves non UTF-8 request bodies as base64', function () {
+    $body = "{\"invalid\":\"\xFF\"}";
+    $this->call('POST', $this->url, [], [], [], [
+        'CONTENT_TYPE' => 'application/json',
+        'HTTP_ACCEPT' => 'application/json',
+    ], $body)->assertUnprocessable();
+
+    $failure = DB::table('failed_elevate_webhooks')->sole();
+    expect($failure->elevate_request_data)->toBe(base64_encode($body))
+        ->and(json_decode($failure->metadata, true))->toBe(['elevate_request_data_encoding' => 'base64']);
+});
+
+test('does not retain the body of unauthenticated requests', function () {
+    $this->postJson('/api/webhooks/elevatehr/leave/1?token=wrong', elevateHrPayload())->assertForbidden();
+
+    $failure = DB::table('failed_elevate_webhooks')->sole();
+    expect($failure->metadata)->toBeNull()->and($failure->elevate_request_data)->toBeNull();
 });
 
 test('counts rate limited requests outside the validation middleware', function () {
@@ -981,4 +1064,29 @@ test('failure metadata migration rolls back without deleting existing failure re
 
     expect(Schema::hasColumn('failed_elevate_webhooks', 'metadata'))->toBeFalse()
         ->and(DB::table('failed_elevate_webhooks')->count())->toBe(1);
+});
+
+test('request data migration copies previously retained bodies and preserves metadata on rollback', function () {
+    $migration = require database_path('migrations/2026_12_01_090000_add_elevate_request_data_to_failed_elevate_webhooks.php');
+    $migration->down();
+    $body = '{"leave":{"days":[{"date":"2026-10-21"}]}}';
+    DB::table('failed_elevate_webhooks')->insert([
+        ['organization_id' => '1', 'status_code' => 422, 'reason' => 'Invalid', 'created_at' => now(),
+            'metadata' => json_encode(['payload' => $body, 'event_id' => 'event'])],
+        ['organization_id' => '1', 'status_code' => 422, 'reason' => 'Invalid', 'created_at' => now(),
+            'metadata' => json_encode(['payload_base64' => base64_encode("\xFF")])],
+        ['organization_id' => '1', 'status_code' => 403, 'reason' => 'Invalid', 'created_at' => now(),
+            'metadata' => json_encode(['event_id' => 'event'])],
+    ]);
+
+    $migration->up();
+    $failures = DB::table('failed_elevate_webhooks')->orderBy('id')->get();
+    expect($failures[0]->elevate_request_data)->toBe($body)
+        ->and($failures[1]->elevate_request_data)->toBe(base64_encode("\xFF"))
+        ->and(json_decode($failures[1]->metadata, true)['elevate_request_data_encoding'])->toBe('base64')
+        ->and($failures[2]->elevate_request_data)->toBeNull();
+
+    $migration->down();
+    expect(json_decode(DB::table('failed_elevate_webhooks')->orderBy('id')->first()->metadata, true)['payload'])->toBe($body)
+        ->and(DB::table('failed_elevate_webhooks')->count())->toBe(3);
 });

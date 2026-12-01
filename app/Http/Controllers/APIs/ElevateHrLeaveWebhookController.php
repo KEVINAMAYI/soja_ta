@@ -42,7 +42,7 @@ class ElevateHrLeaveWebhookController extends Controller
             'leave.days' => ['sometimes', 'array', 'max:3660'],
             'leave.days.*' => ['required', 'array:date,day_part,hours,is_holiday'],
             'leave.days.*.date' => ['required', 'date_format:Y-m-d', 'distinct', 'after_or_equal:leave.start_date', 'before_or_equal:leave.end_date'],
-            'leave.days.*.day_part' => ['nullable', Rule::in(['FULL_DAY', 'HALF_DAY_MORNING', 'HALF_DAY_AFTERNOON'])],
+            // 'leave.days.*.day_part' => ['nullable', Rule::in(['FULL_DAY', 'HALF_DAY_MORNING', 'HALF_DAY_AFTERNOON'])],
             'leave.days.*.hours' => ['required', 'numeric', 'min:0', 'max:24', 'decimal:0,2'],
             'leave.days.*.is_holiday' => ['required', 'boolean'],
         ]);
@@ -87,7 +87,7 @@ class ElevateHrLeaveWebhookController extends Controller
                     default => 'Multiple non-deleted employees found in this organisation for ad_employee_id ==> '.$snapshot['employee_number'],
                 };
                 $request->attributes->set('elevate_failure_reason', $reason);
-                $request->attributes->set('elevate_failure_metadata', [
+                $request->attributes->set('elevate_failure_metadata', array_merge($request->attributes->get('elevate_failure_metadata', []), [
                     'ad_employee_id' => $snapshot['employee_number'],
                     'employee_name' => $snapshot['employee_name'],
                     'event_id' => $data['event_id'],
@@ -99,7 +99,7 @@ class ElevateHrLeaveWebhookController extends Controller
                         'email' => $employee->email,
                         'deleted_at' => $employee->deleted_at?->toDateTimeString(),
                     ])->all(),
-                ]);
+                ]));
 
                 throw ValidationException::withMessages(['leave.employee_number' => $reason]);
             }
@@ -114,7 +114,8 @@ class ElevateHrLeaveWebhookController extends Controller
             }
 
             if ($leave && $data['sequence'] <= $leave->elevatehr_sequence) {
-                return;
+                throw ValidationException::withMessages(['leave.sequence' => 'Event sequence is not newer than the current leave sequence.']);
+                // return;
             }
 
             // if num of days is a decimal then return date should be same day otherwise add a day to end date for expected resumption

@@ -50,6 +50,13 @@ class ValidateElevateHrWebhook
             return response()->json(['message' => 'A JSON payload is required.'], 415);
         }
 
+        $body = $request->getContent();
+        if (! mb_check_encoding($body, 'UTF-8')) {
+            $body = base64_encode($body);
+            $request->attributes->set('elevate_failure_metadata', ['elevate_request_data_encoding' => 'base64']);
+        }
+        $request->attributes->set('elevate_request_data', $body);
+
         return $next($request);
     }
 }

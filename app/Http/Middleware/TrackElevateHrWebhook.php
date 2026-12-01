@@ -36,6 +36,7 @@ class TrackElevateHrWebhook
                     : $request->attributes->get('elevate_failure_reason', $exception->getMessage()),
                 $exception instanceof ValidationException ? $exception->errors() : null,
                 $request->attributes->get('elevate_failure_metadata'),
+                $request->attributes->get('elevate_request_data'),
             );
 
             throw $exception;
@@ -52,6 +53,7 @@ class TrackElevateHrWebhook
                 $status >= 500 ? 'Unexpected webhook processing error.' : ($reason ?? ($data['message'] ?? Response::$statusTexts[$status] ?? 'Webhook failed.')),
                 $status < 500 && is_array($errors) ? $errors : null,
                 $request->attributes->get('elevate_failure_metadata'),
+                $request->attributes->get('elevate_request_data'),
             );
         }
 

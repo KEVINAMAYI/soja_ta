@@ -40,8 +40,9 @@ class ElevateHrWebhookMonitor
         string $reason,
         ?array $validationErrors = null,
         ?array $metadata = null,
+        ?string $requestData = null,
     ): void {
-        DB::transaction(function () use ($organizationId, $date, $ip, $status, $reason, $validationErrors, $metadata) {
+        DB::transaction(function () use ($organizationId, $date, $ip, $status, $reason, $validationErrors, $metadata, $requestData) {
             DB::table('failed_elevate_webhooks')->insert([
                 'organization_id' => $organizationId,
                 'source_ip' => $ip,
@@ -49,6 +50,7 @@ class ElevateHrWebhookMonitor
                 'reason' => mb_substr($reason, 0, 2000),
                 'validation_errors' => $validationErrors === null ? null : json_encode($validationErrors, JSON_THROW_ON_ERROR),
                 'metadata' => $metadata === null ? null : json_encode($metadata, JSON_THROW_ON_ERROR),
+                'elevate_request_data' => $requestData,
                 'created_at' => now(),
             ]);
             DB::table('elevate_webhook_daily_stats')
