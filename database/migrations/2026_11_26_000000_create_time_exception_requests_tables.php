@@ -37,8 +37,8 @@ return new class extends Migration
             $table->string('approver_type');
             $table->string('approver_role')->nullable();
             $table->foreignId('approver_user_id')->nullable();
-            $table->json('approver_user_ids')->nullable();
-            $table->json('actioned_user_ids')->nullable();
+            $table->text('approver_user_ids')->nullable();
+            $table->text('actioned_user_ids')->nullable();
             $table->string('approver_rule')->default('anyone_approve');
             $table->string('status')->default('pending');
             $table->dateTime('opened_at')->nullable();

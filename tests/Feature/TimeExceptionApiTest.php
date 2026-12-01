@@ -4,10 +4,12 @@ use App\Models\Department;
 use App\Models\Employee;
 use App\Models\Organization;
 use App\Models\Shift;
+use App\Models\TimeExceptionApprovalLog;
 use App\Models\TimeExceptionRequest;
 use App\Models\User;
 use App\Notifications\TimeExceptionNotification;
 use App\Services\LeaveApprovalSettings;
+use App\Services\TimeExceptionApprovalService;
 use App\Services\TimeExceptionPolicy;
 use Illuminate\Support\Facades\Notification;
 use Laravel\Sanctum\Sanctum;
@@ -146,6 +148,62 @@ test('employee can retrieve configured time exception request types', function (
         ->assertJsonPath('data.0.emergency', true)
         ->assertJsonPath('data.2.name', 'Personal errand')
         ->assertJsonPath('data.2.emergency', false);
+});
+
+test('pending approvals match individual users without database JSON functions', function () {
+    $otherApprover = User::create([
+        'name' => 'Other Approver',
+        'email' => 'other-approver@example.com',
+        'password' => 'password',
+    ]);
+
+    $createRequest = function (array $logAttributes) use ($otherApprover) {
+        $request = TimeExceptionRequest::create([
+            'organization_id' => $this->organization->id,
+            'employee_id' => $this->employee->id,
+            'type' => 'late_arrival',
+            'date' => now()->addDay()->toDateString(),
+            'time' => '10:00',
+            'reason' => 'Appointment',
+            'status' => 'pending',
+            'submitted_at' => now(),
+        ]);
+        TimeExceptionApprovalLog::create(array_replace([
+            'time_exception_request_id' => $request->id,
+            'level_number' => 1,
+            'approver_type' => 'user',
+            'approver_user_id' => $otherApprover->id,
+            'approver_user_ids' => [$otherApprover->id, $this->approverUser->id],
+            'actioned_user_ids' => [],
+            'approver_rule' => 'all_approve',
+            'status' => 'pending',
+        ], $logAttributes));
+
+        return $request;
+    };
+
+    $eligible = $createRequest([]);
+    $alreadyActioned = $createRequest(['actioned_user_ids' => [$this->approverUser->id]]);
+    $unrelated = $createRequest(['approver_user_ids' => [$otherApprover->id]]);
+    $direct = $createRequest([
+        'approver_user_id' => $this->approverUser->id,
+        'approver_user_ids' => null,
+        'actioned_user_ids' => null,
+    ]);
+
+    $service = app(TimeExceptionApprovalService::class);
+    $query = TimeExceptionRequest::where('organization_id', $this->organization->id);
+    $ids = $service->scopeApprovableRequests($query, $this->approverUser)->pluck('id')->all();
+
+    expect($ids)->toContain($eligible->id, $direct->id)
+        ->not->toContain($alreadyActioned->id, $unrelated->id)
+        ->and($service->hasAnyPendingApprovalFor($this->approverUser, $this->organization->id))->toBeTrue();
+
+    Sanctum::actingAs($this->approverUser);
+    $this->getJson('/api/time-exceptions?per_page=1')
+        ->assertOk()
+        ->assertJsonPath('meta.total', 2)
+        ->assertJsonPath('meta.last_page', 2);
 });
 
 test('time exception emails distinguish request types and keep employee QR codes private', function () {

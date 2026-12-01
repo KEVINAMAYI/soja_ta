@@ -16,20 +16,17 @@ class TimeExceptionApprovalService
 {
     public function scopeApprovableRequests(Builder $query, User $actor): Builder
     {
-        return $query->where('status', 'pending')->whereHas('approvalLogs', function ($logs) use ($actor) {
-            $logs->where('status', 'pending')->where(function ($approvers) use ($actor) {
-                $approvers->where(function ($users) use ($actor) {
-                    $users->where('approver_type', 'user')
-                        ->where(function ($ids) use ($actor) {
-                            $ids->where(function ($candidate) use ($actor) {
-                                $candidate->where('approver_user_id', $actor->id)
-                                    ->orWhereJsonContains('approver_user_ids', (int) $actor->id);
-                            })->where(function ($eligible) use ($actor) {
-                                $eligible->where('approver_rule', '!=', 'all_approve')
-                                    ->orWhereJsonDoesntContain('actioned_user_ids', (int) $actor->id);
-                            });
-                        });
-                });
+        // Filter JSON-encoded text in PHP so older MySQL versions do not need JSON functions.
+        $matchingUserLogIds = TimeExceptionApprovalLog::where('status', 'pending')
+            ->where('approver_type', 'user')
+            ->whereIn('time_exception_request_id', (clone $query)->where('status', 'pending')->select('time_exception_requests.id'))
+            ->get()
+            ->filter(fn (TimeExceptionApprovalLog $log) => $this->matchesApprover($actor, $log))
+            ->modelKeys();
+
+        return $query->where('status', 'pending')->whereHas('approvalLogs', function ($logs) use ($actor, $matchingUserLogIds) {
+            $logs->where('status', 'pending')->where(function ($approvers) use ($actor, $matchingUserLogIds) {
+                $approvers->whereIn('time_exception_approval_logs.id', $matchingUserLogIds);
 
                 if ($actor->employee?->job_title_id) {
                     $approvers->orWhere(function ($role) use ($actor) {
