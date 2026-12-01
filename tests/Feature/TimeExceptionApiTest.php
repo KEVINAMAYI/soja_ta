@@ -220,9 +220,11 @@ test('time exception emails distinguish request types and keep employee QR codes
         'submitted_at' => now(),
     ])->load('employee.organization');
 
-    $employeeMail = (new TimeExceptionNotification($request, 'submitted'))
-        ->toMail(Notification::route('mail', 'amina@example.com'))
-        ->render();
+    $employeeNotification = (new TimeExceptionNotification($request, 'submitted'))
+        ->toMail(Notification::route('mail', 'amina@example.com'));
+    expect($employeeNotification->viewData['qrCodePng'])->toBeString();
+
+    $employeeMail = $employeeNotification->render();
     $approverMail = (new TimeExceptionNotification($request, 'requested', null, 'approver'))
         ->toMail(Notification::route('mail', 'brian@example.com'))
         ->render();
@@ -230,7 +232,8 @@ test('time exception emails distinguish request types and keep employee QR codes
     expect($employeeMail)
         ->toContain('Late arrival')
         ->toContain('Expected arrival time')
-        ->toContain('cid:')
+        ->toContain('src="data:image/png;base64,')
+        ->toContain('alt="Employee attendance QR code"')
         ->and($approverMail)
         ->toContain('Expected arrival time')
         ->not->toContain('Employee attendance QR code');

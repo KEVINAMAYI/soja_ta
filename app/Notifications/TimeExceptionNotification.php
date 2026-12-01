@@ -60,7 +60,7 @@ class TimeExceptionNotification extends Notification implements ShouldQueue
         if ($this->recipientRole === 'employee'
             && $employee?->qr_code
             && ! $employee->qr_code_revoked_at) {
-            $qrCodePng = QrCode::format('png')
+            $qrCodePng = (string) QrCode::format('png')
                 ->size(180)
                 ->margin(1)
                 ->generate($employee->qr_code);
