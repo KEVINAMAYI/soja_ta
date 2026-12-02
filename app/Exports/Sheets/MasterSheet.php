@@ -74,8 +74,8 @@ class MasterSheet implements FromArray, WithTitle, WithStyles, WithColumnWidths
             'E' => 18, 'F' => 14, 'G' => 18, 'H' => 10,
             'I' => 11, 'J' => 11, 'K' => 11, 'L' => 11,
             'M' => 11, 'N' => 11, 'O' => 11, 'P' => 10,
-            'Q' => 12, 'R' => 9,  'S' => 9,  'T' => 26,
-            'U' => 12, 'V' => 26, 'W' => 17, 'X' => 17,
+            'Q' => 12, 'R' => 9,  'S' => 9,  'T' => 30,
+            'U' => 12, 'V' => 40, 'W' => 17, 'X' => 17,
         ];
     }
 
