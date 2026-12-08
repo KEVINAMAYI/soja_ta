@@ -101,6 +101,30 @@ DB_PASSWORD=secret
 
 http://127.0.0.1:8000
 
+### Company integrations (UI preview)
+
+Account Settings > **Integrations** contains the data warehouse integration UI.
+Users with the `admin` or `super-admin` role and an organisation can access
+**Monitoring** (Overview, Run History, Connection and Documentation).
+Only `super-admin` users see **Configuration**, with four steps: Connection,
+Schema, Sync settings, and Test & go live. Access is determined by the signed-in
+user's roles; there is no role-preview selector.
+
+This delivery is UI-only. Configuration edits are local to the current page and
+are not saved. Password entry is disabled until encrypted credential storage is
+implemented. Monitoring shows pending/empty states, not sample operational data.
+Manual sync and retry controls are shown to both roles but remain disabled,
+along with connection tests, initial load, activation and documentation exports.
+Site-to-Site VPN is the only in-scope connection mode; the other two options are
+visible but disabled.
+
+Subsequent stages must implement secure configuration storage, the SQL Server
+schema and least-privilege DBA script, VPN/IP allowlisting, the API-based agent,
+nightly scheduling at 00:00 Africa/Nairobi (EAT), historical change/deletion
+handling, run reconciliation, retries, joint monitoring/alerts, the data
+dictionary and sample SQL queries. No agent, network infrastructure, warehouse
+schema or deployment is included in this UI preview.
+
 ### ElevateHR leave webhook
 
 1. Deploy the code and run `php artisan migrate`. The migration adds decimal

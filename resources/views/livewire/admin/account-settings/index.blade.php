@@ -68,6 +68,11 @@ new class extends Component {
                 $this->tabIcon = '<iconify-icon icon="mdi:account-multiple-outline" class="fs-5"></iconify-icon>';
                 break;
 
+            case 'integrations':
+                $this->tabTitle = 'Integrations';
+                $this->tabIcon = '<iconify-icon icon="mdi:power-plug-outline" class="fs-5"></iconify-icon>';
+                break;
+
             default:
                 $this->tabTitle = 'Settings';
                 $this->tabIcon = '<iconify-icon icon="mdi:cog-outline" class="fs-5"></iconify-icon>';
@@ -320,6 +325,23 @@ new class extends Component {
                     </button>
                 </li>
 
+                @hasanyrole('admin|super-admin')
+                    <li class="nav-item" role="presentation">
+                        <button
+                            class="nav-link position-relative rounded-0 {{ $activeTab === 'integrations' ? 'active' : '' }} d-flex align-items-center justify-content-center bg-transparent fs-3 py-3"
+                            id="tab-integrations-tab"
+                            data-bs-toggle="pill"
+                            data-bs-target="#tab-integrations"
+                            type="button"
+                            role="tab"
+                            aria-controls="tab-integrations"
+                            aria-label="Integrations"
+                            aria-selected="false">
+                            <i class="ti ti-plug mx-1 fs-6"></i>
+                            <span class="d-none d-md-block">Integrations</span>
+                        </button>
+                    </li>
+                @endhasanyrole
             </ul>
 
 
@@ -491,6 +513,12 @@ new class extends Component {
 
                     </div>
 
+                    @hasanyrole('admin|super-admin')
+                        <div class="tab-pane fade {{ $activeTab === 'integrations' ? 'show active' : '' }}"
+                             id="tab-integrations" role="tabpanel" aria-labelledby="tab-integrations-tab">
+                            <livewire:admin.account-settings.integrations.index/>
+                        </div>
+                    @endhasanyrole
 
                 </div>
             </div>
@@ -524,6 +552,9 @@ new class extends Component {
                             break;
                         case 'tab-location-assignment-tab':
                             mappedTab = 'location-assignment';
+                            break;
+                        case 'tab-integrations-tab':
+                            mappedTab = 'integrations';
                             break;
                         default:
                             mappedTab = 'company';
