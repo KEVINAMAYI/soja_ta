@@ -101,7 +101,7 @@ DB_PASSWORD=secret
 
 http://127.0.0.1:8000
 
-### Company integrations (UI preview)
+### Company integrations: connection setup and pre-flight
 
 Account Settings > **Integrations** contains the data warehouse integration UI.
 Users with the `admin` or `super-admin` role and an organisation can access
@@ -110,20 +110,109 @@ Only `super-admin` users see **Configuration**, with four steps: Connection,
 Schema, Sync settings, and Test & go live. Access is determined by the signed-in
 user's roles; there is no role-preview selector.
 
-This delivery is UI-only. Configuration edits are local to the current page and
-are not saved. Password entry is disabled until encrypted credential storage is
-implemented. Monitoring shows pending/empty states, not sample operational data.
-Manual sync and retry controls are shown to both roles but remain disabled,
-along with connection tests, initial load, activation and documentation exports.
-Site-to-Site VPN is the only in-scope connection mode; the other two options are
-visible but disabled.
+Configuration is saved per organisation. The SQL service-account password is
+encrypted using Laravel's application key, excluded from model serialization,
+and never loaded back into the browser. Enter it only in the password field.
+Leaving it blank on subsequent saves retains the stored password; the field
+clears after every save attempt. Back up `APP_KEY` securely and do not regenerate
+it on an existing installation. Use HTTPS and disable application debugging and
+request-body capture in production.
 
-Subsequent stages must implement secure configuration storage, the SQL Server
-schema and least-privilege DBA script, VPN/IP allowlisting, the API-based agent,
-nightly scheduling at 00:00 Africa/Nairobi (EAT), historical change/deletion
-handling, run reconciliation, retries, joint monitoring/alerts, the data
-dictionary and sample SQL queries. No agent, network infrastructure, warehouse
-schema or deployment is included in this UI preview.
+#### Setup
+
+1. Run `php artisan migrate` on deployment. The warehouse migration adds
+   `warehouse_connections` and `warehouse_preflight_runs` to SOJA-TA's existing
+   database; the source database can remain MySQL.
+2. Open **Configuration > Connection** as a `super-admin`. Enter a dedicated SQL
+   login, target database, private IPv4 address and TCP port. Database, login and
+   schema names must start with a letter and contain only letters, digits and
+   underscores, up to 64 characters. Do not use `sa`, `root` or system schemas.
+3. For SQL Server, the deployment operator must set
+   `WAREHOUSE_ALLOWED_TARGET_CIDRS` to narrow approved private target ranges
+   (prefer individual `/32` addresses). An empty list denies all SQL Server
+   targets. Configure the Site-to-Site VPN and client firewall separately, enter
+   the allowlisted SOJA egress IPs, and confirm provisioning. The application
+   records this declaration; it cannot provision or independently certify the
+   VPN or firewall.
+4. Install `pdo_sqlsrv` and **Microsoft ODBC Driver 18 for SQL Server** on the
+   PHP runtime that serves SOJA-TA. The connection explicitly requests ODBC 18,
+   encryption and certificate validation. Install the client's CA in the
+   runtime trust store. Supply the certificate DNS name in **TLS certificate
+   server name** when connecting by IP; certificate verification cannot be
+   disabled. See Microsoft's [encryption and certificate guidance](https://learn.microsoft.com/en-us/sql/connect/php/encryption-certificate-validation).
+5. Save the settings, then open **Schema** and copy the DBA script. It is
+   generated from the **saved** configuration and contains no stored password.
+   The client's DBA must create a dedicated login, review/run the script and
+   independently audit role inheritance and cross-database access. The script
+   creates only the target schema and a trigger-free `dw_connection_probe`
+   table. Runtime grants are restricted to probe-table DML and SQL Server
+   metadata inspection; no `CREATE TABLE`, `ALTER` or database-owner privileges
+   are granted to the service account. Business-table delivery is deferred.
+6. Save the desired data-set, lookback, retry and alert settings. They are stored
+   for the next stage; no scheduler or alert delivery is enabled.
+7. Open **Test & go live > Run tests**. Tests use saved settings only and run
+   synchronously on the SOJA-TA server. Allow sufficient HTTP/proxy request time
+   (120 seconds recommended). Use a shared lock-capable cache in a multi-node
+   deployment. Concurrent save/test operations are rejected and tests are
+   limited to five attempts per organisation per minute.
+
+The five checks cover TCP reachability, authenticated sign-in, effective
+permissions in the configured database, a bounded organisation-scoped source
+read, and synthetic probe insert/read/update/delete followed by rollback.
+No employee data is written to the target. Source sampling currently reads the
+local SOJA database; the API export contract belongs to the upcoming sync stage.
+The source check reports whether zero or one sample is available. Permission
+checks do not replace the DBA's complete server/cross-database audit; the DBA
+must ensure the dedicated probe table has no triggers or external side effects.
+
+Results and sanitized failures are retained per configuration version. A failed
+check skips dependent checks. Every save invalidates the displayed current
+result and requires a new pre-flight. The last five attempts are visible in
+configuration; monitoring exposes connection status without credentials.
+Passing pre-flight does **not** activate the integration or schedule a sync.
+
+#### Local MySQL mock (including XAMPP / `/opt/lampp`)
+
+For development only, set `WAREHOUSE_ALLOW_MYSQL_MOCK=true` in the local
+environment and clear/rebuild the configuration cache if used. This option is
+rejected outside `local`, `development` and `testing` environments, even if set.
+Select **Local MySQL mock** as the target engine and use:
+
+- Host `127.0.0.1`, the local MySQL TCP port (normally `3306`).
+- A **separate** database named `soja_warehouse_mock_<suffix>`, never SOJA-TA's
+  application database, and a new dedicated service account.
+- The generated **MySQL** DBA script, with a strong password substituted by the
+  local DBA. Use the same password in the connection form. The probe table must
+  be InnoDB. The SQL Server schema field does not create a MySQL schema.
+
+Save, provision using the script, and run tests. Successful results are labelled
+**Local mock passed**, never SQL Server/VPN-ready. Mock tests do not validate
+SQL Server SQL syntax, TLS certificates, VPN routing or the production firewall.
+Always re-test the SQL Server path from the deployment server before proceeding.
+There is no automatic SQL Server-to-MySQL fallback.
+
+Focused tests:
+
+```bash
+php artisan test --compact tests/Unit/CompanyIntegrationsViewTest.php tests/Unit/WarehouseTargetTest.php
+```
+
+An opt-in smoke test uses the local MySQL credentials already configured in
+SOJA-TA to create a uniquely named disposable database/account, exercises the
+generated mock script and real pre-flight, verifies authentication/permission
+failures and rollback, then drops only those test resources. The configured
+MySQL account needs local DBA provisioning privileges. Application tables are
+not used as the target or modified by this test:
+
+```bash
+WAREHOUSE_MYSQL_SMOKE=true php artisan test --compact tests/Unit/CompanyIntegrationsViewTest.php --filter='real local MySQL'
+```
+
+Initial loading, activation, manual/daily sync, operational run reconciliation,
+retry execution, alert delivery, business-table schema, data dictionary and
+sample-query exports remain disabled/deferred. Nightly scheduling at 00:00
+Africa/Nairobi (EAT) and historical edit/approval/deletion handling will be
+implemented with the integration agent in the next stage.
 
 ### ElevateHR leave webhook
 
