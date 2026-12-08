@@ -1,25 +1,118 @@
 <?php
 
+use App\Models\WarehouseConnection;
+use App\Services\Warehouse\WarehouseConfiguration;
+use App\Services\Warehouse\WarehouseDbaScript;
+use App\Services\Warehouse\WarehousePreflight;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\RateLimiter;
+use Illuminate\Validation\ValidationException;
+use Livewire\Attributes\Locked;
 use Livewire\Volt\Component;
 
 new class extends Component {
-    public function with(): array
+    #[Locked]
+    public ?int $organizationId = null;
+
+    public array $form = [];
+
+    public bool $configurationSaved = false;
+
+    public function mount(): void
+    {
+        $this->organizationId = $this->authorizedOrganization();
+        $connection = auth()->user()->hasRole('super-admin')
+            ? WarehouseConnection::where('organization_id', $this->organizationId)->first()
+            : null;
+        $this->form = app(WarehouseConfiguration::class)->form($connection);
+    }
+
+    protected function authorizedOrganization(bool $configure = false): int
     {
         $user = auth()->user();
-        abort_unless($user?->hasAnyRole(['admin', 'super-admin']), 403);
-        abort_unless($user->employee?->organization_id, 403, 'No organization found for this user.');
+        abort_unless($user?->hasAnyRole($configure ? ['super-admin'] : ['admin', 'super-admin']), 403);
+        $organizationId = $user->employee?->organization_id;
+        abort_unless($organizationId, 403, 'No organization found for this user.');
+        abort_if($this->organizationId !== null && $this->organizationId !== (int) $organizationId, 403);
+
+        return (int) $organizationId;
+    }
+
+    public function saveConfiguration(#[\SensitiveParameter] string $password = ''): void
+    {
+        $organizationId = $this->authorizedOrganization(true);
+        $this->configurationSaved = false;
+        $this->resetErrorBag();
+        $lock = Cache::lock('warehouse-setup:'.$organizationId, 180);
+        if (! $lock->get()) {
+            $this->addError('operation', 'Another save or pre-flight check is in progress. Try again shortly.');
+
+            return;
+        }
+        try {
+            $service = app(WarehouseConfiguration::class);
+            $connection = $service->save($organizationId, $this->form, $password);
+            $this->form = $service->form($connection);
+            $this->configurationSaved = true;
+        } finally {
+            $lock->release();
+        }
+    }
+
+    public function runPreflight(): void
+    {
+        $organizationId = $this->authorizedOrganization(true);
+        $this->configurationSaved = false;
+        $this->resetErrorBag();
+        $rateKey = 'warehouse-preflight:'.$organizationId;
+        if (RateLimiter::tooManyAttempts($rateKey, 5)) {
+            throw ValidationException::withMessages(['operation' => 'Pre-flight checks are limited to five attempts per minute. Try again shortly.']);
+        }
+        $lock = Cache::lock('warehouse-setup:'.$organizationId, 180);
+        if (! $lock->get()) {
+            $this->addError('operation', 'Another save or pre-flight check is in progress. Try again shortly.');
+
+            return;
+        }
+        try {
+            $connection = WarehouseConnection::where('organization_id', $organizationId)->first();
+            if (! $connection || $this->form != app(WarehouseConfiguration::class)->form($connection)) {
+                throw ValidationException::withMessages(['operation' => 'Save the configuration and any pending changes before running pre-flight checks.']);
+            }
+            RateLimiter::hit($rateKey, 60);
+            app(WarehousePreflight::class)->run($connection, (int) auth()->id());
+        } finally {
+            $lock->release();
+        }
+    }
+
+    public function with(): array
+    {
+        $organizationId = $this->authorizedOrganization();
+        $canConfigure = auth()->user()->hasRole('super-admin');
+        if (! $canConfigure) {
+            $this->form = app(WarehouseConfiguration::class)->form();
+            $this->configurationSaved = false;
+        }
+        $connection = WarehouseConnection::where('organization_id', $organizationId)->first();
+        $latestRun = $connection?->preflightRuns()
+            ->where('configuration_version', $connection->configuration_version)->latest('id')->first();
 
         return [
-            'canConfigure' => $user->hasRole('super-admin'),
-            'datasets' => [
-                'Employees',
-                'Departments, Locations & Sites',
-                'Shifts & Rosters',
-                'Clock Punches',
-                'Approved Timesheets',
-                'Leave Records',
-                'Exceptions',
-            ],
+            'canConfigure' => $canConfigure,
+            'allowMysqlMock' => WarehouseConnection::allowsMysqlMock(),
+            'datasets' => WarehouseConnection::DATASETS,
+            'hasCredentials' => $connection !== null,
+            'summary' => $connection ? [
+                'is_mock' => $connection->driver === 'mysql_mock',
+                'target' => $connection->host.' : '.$connection->port.' / '.$connection->database,
+                'source_ips' => $connection->source_ips,
+                'vpn_confirmed' => $connection->vpn_confirmed,
+            ] : null,
+            'latestRun' => $latestRun,
+            'preflightHistory' => $connection?->preflightRuns()->latest('id')->limit(5)->get() ?? collect(),
+            'checkLabels' => WarehousePreflight::CHECKS,
+            'dbaScript' => $canConfigure && $connection ? app(WarehouseDbaScript::class)->generate($connection) : null,
         ];
     }
 }; ?>
@@ -40,8 +133,8 @@ new class extends Component {
 
     <p class="dw-notice" id="dw-pending" role="status">
         <i class="ti ti-info-circle" aria-hidden="true"></i>
-        UI preview only. The integration agent is not connected. Settings are not saved;
-        testing, sync, retries and activation are unavailable.
+        Connection setup and pre-flight checks are available to super-admins.
+        Initial loading, sync, retries and activation are not implemented yet.
     </p>
 
     <div class="dw-segments" role="group" aria-label="Integration views">
@@ -70,7 +163,9 @@ new class extends Component {
         <div x-show="monitoring === 'overview'">
             <div class="dw-stats">
                 <div class="dw-stat">
-                    <small>Status</small><strong>Not configured</strong><span>Awaiting integration setup</span>
+                    <small>Status</small>
+                    <strong>{{ !$summary ? 'Not configured' : ($latestRun?->status === 'passed' ? ($summary['is_mock'] ? 'Local mock passed' : 'Pre-flight passed') : 'Setup incomplete') }}</strong>
+                    <span>{{ $summary ? 'Not activated; no sync is scheduled' : 'Awaiting integration setup' }}</span>
                 </div>
                 <div class="dw-stat">
                     <small>Last successful run</small><strong>Not yet run</strong><span>No successful sync recorded</span>
@@ -119,14 +214,17 @@ new class extends Component {
         <div x-show="monitoring === 'connection'" x-cloak>
             <div class="dw-columns">
                 <div class="dw-card">
-                    <div class="dw-card-heading"><h3>Connection</h3><span class="dw-badge">Not configured</span></div>
-                    <div class="dw-row"><div>Secure tunnel (VPN)<small>No handshake recorded</small></div><span class="dw-badge">Not tested</span></div>
-                    <div class="dw-row"><div>SQL Server<small>No target configured</small></div><span class="dw-badge">Not tested</span></div>
-                    <div class="dw-row"><div>Allowed source IPs<small>To be confirmed during network setup</small></div></div>
+                    <div class="dw-card-heading"><h3>Connection</h3><span class="dw-badge">{{ $summary ? 'Configured, not activated' : 'Not configured' }}</span></div>
+                    <div class="dw-row"><div>Secure tunnel (VPN)<small>{{ ($summary['is_mock'] ?? false) ? 'Not tested by the local mock' : (($summary['vpn_confirmed'] ?? false) ? 'Provisioning confirmed by super-admin; independently verify with the network team' : 'Provisioning not confirmed') }}</small></div><span class="dw-badge">Not independently verified</span></div>
+                    <div class="dw-row"><div>{{ ($summary['is_mock'] ?? false) ? 'Local MySQL mock (not SQL Server)' : 'SQL Server' }}<small>{{ $summary['target'] ?? 'No target configured' }}</small></div><span class="dw-badge">{{ $latestRun?->checks['login']['status'] ?? 'Not tested' }}</span></div>
+                    <div class="dw-row"><div>Firewall-allowlisted source IPs (declared)<small>{{ implode(', ', $summary['source_ips'] ?? []) ?: 'To be confirmed during network setup' }}</small></div></div>
+                    @if ($latestRun)
+                        <div class="dw-row"><div>Last pre-flight result<small>{{ $latestRun->finished_at?->timezone('Africa/Nairobi')->format('d M Y H:i:s') ?? 'In progress' }} EAT</small></div><span class="dw-badge">{{ $latestRun->is_mock ? 'Local mock: ' : '' }}{{ $latestRun->status }}</span></div>
+                    @endif
                 </div>
                 <div class="dw-card">
-                    <div class="dw-card-heading"><h3>Database setup script</h3><button type="button" class="dw-button" disabled>Copy script</button></div>
-                    <div class="dw-code">The DBA setup script will be available after the target schema and least-privilege permissions are finalised.</div>
+                    <div class="dw-card-heading"><h3>Database setup script</h3></div>
+                    <div class="dw-code">Super-admins can copy the saved connection's provisioning script from Configuration &gt; Schema. Only the dedicated probe table is provisioned at this stage.</div>
                     <p class="dw-muted">No database credentials are displayed in monitoring.</p>
                 </div>
             </div>
