@@ -71,6 +71,8 @@
     .dw-integration .dw-badge { display: inline-flex; align-items: center; gap: 5px; padding: 2px 9px; border-radius: 99px; font-size: 11.5px; font-weight: 700; background: var(--dw-subtle); color: var(--dw-muted); white-space: nowrap; }
     .dw-integration .dw-badge::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; flex: none; }
     .dw-integration .dw-info { background: #e3f1fa; color: #1982c4; }
+    .dw-integration .dw-success { background: #e6f4ea; color: #1e8e3e; }
+    .dw-integration .dw-failure { background: #fde7e6; color: #c5221f; }
     .dw-integration .dw-table-wrap { overflow-x: auto; }
     .dw-integration table { width: 100%; border-collapse: collapse; min-width: 600px; }
     .dw-integration th { text-align: left; font-size: 12px; font-weight: 600; color: var(--dw-muted); padding: 8px 10px; border-bottom: 1px solid var(--dw-border); }
@@ -81,10 +83,14 @@
     .dw-integration .dw-compact-table { min-width: 360px; }
     .dw-integration .dw-empty { text-align: center; color: var(--dw-muted); padding: 32px 16px; }
     .dw-integration .dw-row { padding: 10px 0; border-bottom: 1px solid var(--dw-border); }
+    .dw-integration .dw-row > div { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
     .dw-integration .dw-row:last-child { border-bottom: 0; }
     .dw-integration .dw-row small, .dw-integration .dw-option small { display: block; color: var(--dw-muted); font-size: 12px; }
     .dw-integration .dw-muted { color: var(--dw-muted); font-size: 12.5px; margin: 10px 0; }
-    .dw-integration .dw-code { background: var(--dw-subtle); border: 1px solid var(--dw-border); border-radius: 12px; padding: 12px; color: var(--dw-muted); font: 12px/1.6 ui-monospace, monospace; overflow-wrap: anywhere; }
+    .dw-integration .dw-code { background: var(--dw-subtle); border: 1px solid var(--dw-border); border-radius: 12px; padding: 12px; color: var(--dw-muted); font: 12px/1.6 ui-monospace, monospace; overflow-wrap: anywhere; white-space: pre-wrap; }
+    .dw-integration .dw-form-fields { border: 0; padding: 0; margin: 0; min-width: 0; }
+    .dw-integration .dw-check { display: flex; gap: 8px; align-items: flex-start; font-size: 12.5px; }
+    .dw-integration .dw-check input { flex: none; margin-top: 4px; accent-color: var(--dw-accent); }
     .dw-integration .dw-steps { display: flex; gap: 6px; margin-bottom: 16px; flex-wrap: wrap; }
     .dw-integration .dw-steps button { flex: 1; min-width: 120px; text-align: left; padding: 9px 12px; border-radius: 10px; background: var(--dw-subtle); border: 1px solid var(--dw-border); font-size: 13px; color: var(--dw-muted); }
     .dw-integration .dw-steps button.is-active { border-color: var(--dw-accent); background: var(--dw-tint); color: var(--dw-accent); font-weight: 700; }
@@ -114,6 +120,8 @@
     .dw-integration .dw-sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
     [data-bs-theme="dark"] .dw-integration { --dw-accent: #f08a72; --dw-tint: #3a201b; --dw-lavender: #2b2e52; }
     [data-bs-theme="dark"] .dw-integration .dw-info { background: #12293a; color: #6bb8e8; }
+    [data-bs-theme="dark"] .dw-integration .dw-success { background: #16301f; color: #5bc47a; }
+    [data-bs-theme="dark"] .dw-integration .dw-failure { background: #3a1816; color: #f07a74; }
     @media (max-width: 900px) { .dw-integration .dw-columns { grid-template-columns: minmax(0, 1fr); } }
     @media (max-width: 480px) {
         .dw-integration .dw-stats { grid-template-columns: minmax(0, 1fr); }
