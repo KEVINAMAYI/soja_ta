@@ -58,11 +58,11 @@
                     </label>
                     <label class="dw-option is-disabled">
                         <span><input type="radio" name="dw-connection-mode" value="pull" disabled> <strong>Client-hosted agent</strong><small>Outbound only, no inbound ports</small></span>
-                        <span class="dw-badge">Out of scope</span>
+                        <span class="dw-badge">Disabled...</span>
                     </label>
                     <label class="dw-option is-disabled">
                         <span><input type="radio" name="dw-connection-mode" value="allowlist" disabled> <strong>IP allowlist + TLS</strong><small>Public endpoint, restricted IPs</small></span>
-                        <span class="dw-badge">Out of scope</span>
+                        <span class="dw-badge">Disabled...</span>
                     </label>
                 </fieldset>
                 <p class="dw-muted">The VPN tunnel, source IP allowlisting and least-privilege service account require coordination with the client's network and database teams.</p>
