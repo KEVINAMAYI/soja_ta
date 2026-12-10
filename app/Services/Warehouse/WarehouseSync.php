@@ -44,13 +44,15 @@ class WarehouseSync
             }
             $stages = $this->schema->stages($connection);
             $cleanup = array_map(fn ($stage) => 'delete:'.$stage, array_reverse(array_diff($stages, ['raw_import'])));
+            $reportRecipients = $this->reportRecipients($connection);
 
             return $connection->syncRuns()->create([
                 'created_by' => $userId, 'configuration_version' => $connection->configuration_version,
                 'kind' => $kind, 'is_mock' => $connection->driver === 'mysql_mock',
                 'batch_size' => (int) ($connection->settings['batch_size'] ?? 100),
                 'stages' => array_merge($stages, $cleanup), 'progress' => [], 'summary' => [],
-                'scheduled_for' => $scheduledFor, 'report_email' => $connection->settings['alert_email'],
+                'scheduled_for' => $scheduledFor, 'report_email' => $reportRecipients[0],
+                'report_recipients' => $reportRecipients,
                 'started_at' => now(),
             ]);
         });
@@ -100,13 +102,26 @@ class WarehouseSync
         if ($preflight?->status !== 'passed') {
             throw new WarehouseCheckFailed('Pass pre-flight tests for the saved configuration before loading or syncing data.');
         }
-        $validator = Validator::make($connection->settings, [
+        $settings = $connection->settings;
+        $settings['alert_emails'] = $this->reportRecipients($connection);
+        $validator = Validator::make($settings, [
             'batch_size' => ['sometimes', 'integer', 'between:1,500'],
-            'alert_email' => ['required', 'email:rfc', 'max:254'],
+            'alert_emails' => ['required', 'array', 'min:1', 'max:20'],
+            'alert_emails.*' => ['required', 'email:rfc', 'max:254', 'distinct'],
         ]);
         if ($validator->fails()) {
-            throw new WarehouseCheckFailed('Set a valid Alert email and a batch size between 1 and 500, save, then re-run pre-flight tests.');
+            throw new WarehouseCheckFailed('Set one or more valid Alert email addresses and a batch size between 1 and 500, save, then re-run pre-flight tests.');
         }
+    }
+
+    protected function reportRecipients(WarehouseConnection $connection): array
+    {
+        $recipients = $connection->settings['alert_emails'] ?? [];
+        if ($recipients === [] && ! empty($connection->settings['alert_email'])) {
+            $recipients = [$connection->settings['alert_email']];
+        }
+
+        return array_values(array_unique($recipients));
     }
 
     public function tick(int $connectionId): bool
