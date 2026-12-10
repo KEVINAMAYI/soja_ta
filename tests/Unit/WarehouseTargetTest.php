@@ -97,7 +97,7 @@ test('a mid-probe write failure rolls back the insert and closes the transaction
         ->and((int) $pdo->query('SELECT COUNT(*) FROM dw_connection_probe')->fetchColumn())->toBe(0);
 });
 
-test('DBA scripts never include stored passwords and grant only probe-table access', function () {
+test('DBA scripts never include stored passwords and grant only delivered table access', function () {
     $connection = warehouseTarget(['password' => 'never-copy-this-secret']);
     $mockScript = app(WarehouseDbaScript::class)->generate($connection);
     $connection->driver = 'sqlsrv';
