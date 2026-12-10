@@ -12,7 +12,7 @@ class WarehouseConnection extends Model
         'organisation' => 'Departments, Locations & Sites',
         'shifts' => 'Shifts & Rosters',
         'punches' => 'Clock Punches',
-        'timesheets' => 'Approved Timesheets',
+        'timesheets' => 'Timesheets (as recorded)',
         'leaves' => 'Leave Records',
         'exceptions' => 'Exceptions',
     ];
@@ -29,12 +29,25 @@ class WarehouseConnection extends Model
             'source_ips' => 'array',
             'vpn_confirmed' => 'boolean',
             'settings' => 'array',
+            'enabled' => 'boolean',
+            'historical_completed_at' => 'datetime',
         ];
     }
 
     public function preflightRuns(): HasMany
     {
         return $this->hasMany(WarehousePreflightRun::class);
+    }
+
+    public function syncRuns(): HasMany
+    {
+        return $this->hasMany(WarehouseSyncRun::class);
+    }
+
+    public function historicalComplete(): bool
+    {
+        return $this->historical_completed_at !== null
+            && $this->historical_configuration_version === $this->configuration_version;
     }
 
     public static function allowsMysqlMock(): bool
