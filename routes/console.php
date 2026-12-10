@@ -1,10 +1,12 @@
 <?php
 
-use Illuminate\Foundation\Inspiring;
 use Illuminate\Support\Facades\Schedule;
 
 Schedule::command('attendance:seed')->everyMinute();
 Schedule::command('reports:send')->everyMinute();
+
+Schedule::command('warehouse:sync')->dailyAt('00:00')->timezone('Africa/Nairobi')->withoutOverlapping(10);
+Schedule::command('warehouse:process')->everyMinute()->withoutOverlapping(10);
 
 Schedule::command('zkbio:sync')
     ->everyMinute()
