@@ -6,6 +6,7 @@ use App\Http\Controllers\APIs\DeviceController;
 use App\Http\Controllers\APIs\ElevateHrLeaveWebhookController;
 use App\Http\Controllers\APIs\LeaveController;
 use App\Http\Controllers\APIs\OrganizationController;
+use App\Http\Controllers\APIs\WarehouseExportController;
 use App\Http\Middleware\TrackElevateHrWebhook;
 use App\Http\Middleware\ValidateElevateHrWebhook;
 use Illuminate\Support\Facades\Route;
@@ -25,6 +26,8 @@ Route::post('/reset-password', [AuthController::class, 'resetPassword']);
 
 // Protected routes
 Route::middleware(['auth:sanctum'])->group(function () {
+
+    Route::get('/warehouse/export/{dataset}', WarehouseExportController::class)->middleware('throttle:120,1');
 
     // Enroll user & employee under current organization and logout
     Route::post('/enroll', [AuthController::class, 'enroll']);
