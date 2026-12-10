@@ -144,9 +144,11 @@ class WarehouseTarget
         if ((int) $elevated !== 0 || (int) $grantOptions !== 0) {
             throw new WarehouseCheckFailed('The service account has schema-administration, grant-option or impersonation permissions.');
         }
+        $allowedTables = app(WarehouseSchema::class)->targetTables();
+        $tableParameters = implode(',', array_fill(0, count($allowedTables), '?'));
         $statement = $pdo->prepare(
             "SELECT COUNT(*) FROM sys.objects o JOIN sys.schemas s ON s.schema_id = o.schema_id
-             WHERE o.is_ms_shipped = 0 AND s.name <> ? AND (
+             WHERE o.is_ms_shipped = 0 AND (s.name <> ? OR o.name NOT IN ({$tableParameters})) AND (
                  HAS_PERMS_BY_NAME(QUOTENAME(s.name) + '.' + QUOTENAME(o.name), 'OBJECT', 'SELECT') = 1 OR
                  HAS_PERMS_BY_NAME(QUOTENAME(s.name) + '.' + QUOTENAME(o.name), 'OBJECT', 'INSERT') = 1 OR
                  HAS_PERMS_BY_NAME(QUOTENAME(s.name) + '.' + QUOTENAME(o.name), 'OBJECT', 'UPDATE') = 1 OR
@@ -154,53 +156,66 @@ class WarehouseTarget
                  HAS_PERMS_BY_NAME(QUOTENAME(s.name) + '.' + QUOTENAME(o.name), 'OBJECT', 'EXECUTE') = 1 OR
                  HAS_PERMS_BY_NAME(QUOTENAME(s.name) + '.' + QUOTENAME(o.name), 'OBJECT', 'ALTER') = 1)"
         );
-        $statement->execute([$connection->schema_name]);
+        $statement->execute([$connection->schema_name, ...$allowedTables]);
         if ((int) $statement->fetchColumn() !== 0) {
-            throw new WarehouseCheckFailed('Effective access was found outside the configured schema in the target database.');
+            throw new WarehouseCheckFailed('Effective access was found outside the delivered warehouse tables in the target database.');
         }
-        $statement = $pdo->prepare("SELECT permission_name FROM fn_my_permissions(?, 'OBJECT')");
-        $statement->execute([$this->probeTable($connection)]);
-        $permissions = $statement->fetchAll(PDO::FETCH_COLUMN);
-        if (array_diff(['SELECT', 'INSERT', 'UPDATE', 'DELETE'], $permissions) !== []
-            || array_diff($permissions, ['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'VIEW DEFINITION']) !== []) {
-            throw new WarehouseCheckFailed('The dedicated probe table must allow SELECT, INSERT, UPDATE and DELETE without elevated object permissions.');
-        }
-        $statement = $pdo->prepare('SELECT COUNT(*) FROM sys.triggers WHERE parent_id = OBJECT_ID(?) AND is_disabled = 0');
-        $statement->execute([$this->probeTable($connection)]);
-        if ((int) $statement->fetchColumn() !== 0) {
-            throw new WarehouseCheckFailed('The dedicated probe table must not have enabled triggers.');
+        foreach ($allowedTables as $table) {
+            $qualified = "[{$connection->schema_name}].[{$table}]";
+            $statement = $pdo->prepare("SELECT permission_name FROM fn_my_permissions(?, 'OBJECT')");
+            $statement->execute([$qualified]);
+            $permissions = $statement->fetchAll(PDO::FETCH_COLUMN);
+            if (array_diff(['SELECT', 'INSERT', 'UPDATE', 'DELETE'], $permissions) !== []
+                || array_diff($permissions, ['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'VIEW DEFINITION']) !== []) {
+                throw new WarehouseCheckFailed('Provision every delivered warehouse table with SELECT, INSERT, UPDATE and DELETE, without elevated object permissions.');
+            }
+            $statement = $pdo->prepare('SELECT COUNT(*) FROM sys.triggers WHERE parent_id = OBJECT_ID(?) AND is_disabled = 0');
+            $statement->execute([$qualified]);
+            if ((int) $statement->fetchColumn() !== 0) {
+                throw new WarehouseCheckFailed('Delivered warehouse tables must not have enabled triggers.');
+            }
         }
     }
 
     protected function checkMysqlPermissions(PDO $pdo, WarehouseConnection $connection): void
     {
-        $permissions = [];
+        $allowedTables = app(WarehouseSchema::class)->targetTables();
+        $permissions = array_fill_keys($allowedTables, []);
         foreach ($pdo->query('SHOW GRANTS FOR CURRENT_USER')->fetchAll(PDO::FETCH_COLUMN) as $grant) {
             if (! preg_match('/^GRANT (.+) ON (.+) TO /i', $grant, $matches)
                 || str_contains(strtoupper($grant), 'WITH GRANT OPTION')) {
-                throw new WarehouseCheckFailed('The mock account must have only direct probe-table grants, with no roles or grant option.');
+                throw new WarehouseCheckFailed('The mock account must have only direct warehouse-table grants, with no roles or grant option.');
             }
             if ($matches[1] === 'USAGE' && $matches[2] === '*.*') {
                 continue;
             }
-            if ($matches[2] !== "`{$connection->database}`.`dw_connection_probe`") {
-                throw new WarehouseCheckFailed('The mock service account has access beyond the dedicated probe table.');
+            $table = array_search($matches[2], array_combine($allowedTables, array_map(
+                fn ($table) => "`{$connection->database}`.`{$table}`", $allowedTables
+            )), true);
+            if ($table === false) {
+                throw new WarehouseCheckFailed('The mock service account has access beyond the delivered warehouse tables.');
             }
-            $permissions = array_merge($permissions, explode(', ', $matches[1]));
+            $permissions[$table] = array_merge($permissions[$table], explode(', ', $matches[1]));
         }
-        if (array_diff(['SELECT', 'INSERT', 'UPDATE', 'DELETE'], $permissions) !== []
-            || array_diff($permissions, ['SELECT', 'INSERT', 'UPDATE', 'DELETE']) !== []) {
-            throw new WarehouseCheckFailed('Grant only SELECT, INSERT, UPDATE and DELETE on the dedicated mock probe table.');
+        foreach ($permissions as $grants) {
+            if (array_diff(['SELECT', 'INSERT', 'UPDATE', 'DELETE'], $grants) !== []
+                || array_diff($grants, ['SELECT', 'INSERT', 'UPDATE', 'DELETE']) !== []) {
+                throw new WarehouseCheckFailed('Grant only SELECT, INSERT, UPDATE and DELETE on every delivered mock warehouse table.');
+            }
         }
-        $statement = $pdo->prepare("SELECT ENGINE FROM information_schema.TABLES WHERE TABLE_SCHEMA = ? AND TABLE_NAME = 'dw_connection_probe'");
+        $statement = $pdo->prepare('SELECT TABLE_NAME, ENGINE FROM information_schema.TABLES WHERE TABLE_SCHEMA = ?');
         $statement->execute([$connection->database]);
-        if (strtoupper((string) $statement->fetchColumn()) !== 'INNODB') {
-            throw new WarehouseCheckFailed('The local mock probe table must exist and use InnoDB so rollback is supported.');
+        $engines = $statement->fetchAll(PDO::FETCH_KEY_PAIR);
+        foreach ($allowedTables as $table) {
+            if (strtoupper((string) ($engines[$table] ?? '')) !== 'INNODB') {
+                throw new WarehouseCheckFailed('Every delivered mock warehouse table must exist and use InnoDB so batch rollback is supported.');
+            }
         }
-        $statement = $pdo->prepare("SELECT COUNT(*) FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA = ? AND EVENT_OBJECT_TABLE = 'dw_connection_probe'");
-        $statement->execute([$connection->database]);
+        $placeholders = implode(',', array_fill(0, count($allowedTables), '?'));
+        $statement = $pdo->prepare("SELECT COUNT(*) FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA = ? AND EVENT_OBJECT_TABLE IN ({$placeholders})");
+        $statement->execute([$connection->database, ...$allowedTables]);
         if ((int) $statement->fetchColumn() !== 0) {
-            throw new WarehouseCheckFailed('The dedicated mock probe table must not have triggers.');
+            throw new WarehouseCheckFailed('Delivered mock warehouse tables must not have triggers.');
         }
     }
 
