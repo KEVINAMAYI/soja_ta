@@ -58,7 +58,7 @@ class WarehousePreflight
                             break;
                         case 'permissions':
                             $this->target->checkPermissions($pdo, $connection);
-                            $message = 'Probe-table DML permissions checked; no excess access detected by the configured-database checks. DBA audit is still required.';
+                            $message = 'Delivered warehouse-table DML permissions checked; no excess access detected by the configured-database checks. DBA audit is still required.';
                             break;
                         case 'source':
                             $message = $this->sourceSample($connection);
@@ -80,7 +80,7 @@ class WarehousePreflight
                                 ? 'Stored credentials could not be decrypted. Re-enter the password and check the application encryption key.'
                                 : match ($key) {
                                     'login' => 'Database sign-in failed. Check the service credentials, certificate trust and server availability.',
-                                    'permissions' => 'Permission inspection failed. Ask the DBA to check the probe-table grants and metadata visibility.',
+                                    'permissions' => 'Permission inspection failed. Ask the DBA to provision all delivered tables and check their grants and metadata visibility.',
                                     'source' => 'The SOJA source read failed. Check the source database connection and employee schema.',
                                     default => 'The probe write or rollback failed. Ask the DBA to inspect the dedicated probe table before retrying.',
                                 }),
@@ -119,6 +119,6 @@ class WarehousePreflight
         $sample = DB::table('employees')->where('organization_id', $connection->organization_id)
             ->whereNull('deleted_at')->where('is_system_user', false)->select('id')->limit(1)->get();
 
-        return 'Organisation-scoped source read succeeded ('.$sample->count().' sample record). No employee data is sent to the probe table. API export is deferred to the sync phase.';
+        return 'Organisation-scoped source read succeeded ('.$sample->count().' sample record). No employee data is sent to the probe table.';
     }
 }
