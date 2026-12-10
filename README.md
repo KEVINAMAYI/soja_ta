@@ -101,7 +101,7 @@ DB_PASSWORD=secret
 
 http://127.0.0.1:8000
 
-### Company integrations: connection setup and pre-flight
+### Company integrations: warehouse agent
 
 Account Settings > **Integrations** contains the data warehouse integration UI.
 Users with the `admin` or `super-admin` role and an organisation can access
@@ -121,8 +121,10 @@ request-body capture in production.
 #### Setup
 
 1. Run `php artisan migrate` on deployment. The warehouse migration adds
-   `warehouse_connections` and `warehouse_preflight_runs` to SOJA-TA's existing
-   database; the source database can remain MySQL.
+   connection/pre-flight tables plus durable sync runs, batches, attempt logs,
+   reconciliation identities and captured raw ZKTeko punches to SOJA-TA's existing
+   database. The source database can remain MySQL. For an existing pre-flight-only
+   installation, apply `2026_12_09_090000_create_warehouse_sync_tables.php`.
 2. Open **Configuration > Connection** as a `super-admin`. Enter a dedicated SQL
    login, target database, private IPv4 address and TCP port. Database, login and
    schema names must start with a letter and contain only letters, digits and
@@ -144,23 +146,29 @@ request-body capture in production.
    generated from the **saved** configuration and contains no stored password.
    The client's DBA must create a dedicated login, review/run the script and
    independently audit role inheritance and cross-database access. The script
-   creates only the target schema and a trigger-free `dw_connection_probe`
-   table. Runtime grants are restricted to probe-table DML and SQL Server
+   creates the target schema, a trigger-free `dw_connection_probe`
+   and the delivered `dw_*` business tables. Re-run the updated script on a
+   probe-only installation. Runtime grants are restricted to table-level DML and SQL Server
    metadata inspection; no `CREATE TABLE`, `ALTER` or database-owner privileges
-   are granted to the service account. Business-table delivery is deferred.
-6. Save the desired data-set, lookback, retry and alert settings. They are stored
-   for the next stage; no scheduler or alert delivery is enabled.
+   are granted to the service account. Business tables use logical relationships,
+   not physical foreign keys: a failed parent batch must not prevent subsequent
+   independent batches from being attempted. The DBA must not add triggers.
+6. Save data-set, batch-size, retry and Alert email settings. Batches default to
+   **100**, accept **1-500**, and never upload more than 500 records. Alert email
+   is required before starting a load; it receives historical/daily PDF summaries.
+   The lookback preference is retained, but is not used to exclude older edits.
 7. Open **Test & go live > Run tests**. Tests use saved settings only and run
    synchronously on the SOJA-TA server. Allow sufficient HTTP/proxy request time
    (120 seconds recommended). Use a shared lock-capable cache in a multi-node
-   deployment. Concurrent save/test operations are rejected and tests are
+   deployment. Save/test/load controls and batch execution share an organisation
+   lock. Configuration changes are rejected while a run is active. Tests are
    limited to five attempts per organisation per minute.
 
 The five checks cover TCP reachability, authenticated sign-in, effective
-permissions in the configured database, a bounded organisation-scoped source
+permissions on every delivered table in the configured database, a bounded organisation-scoped source
 read, and synthetic probe insert/read/update/delete followed by rollback.
 No employee data is written to the target. Source sampling currently reads the
-local SOJA database; the API export contract belongs to the upcoming sync stage.
+local SOJA database through the in-process export service.
 The source check reports whether zero or one sample is available. Permission
 checks do not replace the DBA's complete server/cross-database audit; the DBA
 must ensure the dedicated probe table has no triggers or external side effects.
@@ -169,7 +177,159 @@ Results and sanitized failures are retained per configuration version. A failed
 check skips dependent checks. Every save invalidates the displayed current
 result and requires a new pre-flight. The last five attempts are visible in
 configuration; monitoring exposes connection status without credentials.
-Passing pre-flight does **not** activate the integration or schedule a sync.
+Passing pre-flight does **not** activate the integration or start historical loading.
+Every configuration save disables activation and requires new pre-flight and
+historical completion for that configuration version.
+
+#### Historical load, retries and daily sync
+
+1. Configure the organisation's existing ZKTeko connection and device serial
+   numbers before selecting punches. No mock device transactions or successful
+   loads are fabricated. The warehouse's MySQL mock flag does **not** mock ZKTeko.
+2. Select **Test & go live > Start load** after pre-flight passes. This records a
+   durable run; the scheduler/command processes it independently of the browser.
+3. Feeds run in this order: minimal organisation row, departments, locations/sites,
+   shifts, employees, employee-shift rosters, location assignments, raw-device
+   capture, punches, timesheets, leave records/day detail, exceptions. Optional
+   feeds follow saved selections. The first seven dependency feeds are required.
+4. Source reads use ID keyset cursors (`id > last_id`), a fixed upper ID per feed,
+   and bounded projections; no offset pagination or full attendance counts.
+   This is an ID horizon, not a transaction snapshot of live source edits.
+   Each target transaction must commit and its local acknowledgement must be
+   saved before another batch/request is sent.
+5. A failed batch is retried using the configured number of **additional**
+   attempts and wait in minutes. Every attempt has a persisted result and
+   sanitised reason. After exhaustion, its cursor range and encrypted snapshot
+   remain available; later batches continue, but the run finishes **partial**,
+   never complete. Source extraction failures with unknown ranges skip the
+   affected feed rather than inventing a next cursor.
+6. Use **Monitoring > Run History > Retry failed run** to replay the latest
+   partial run's failed batches in dependency order. Existing attempts remain.
+   Upload retries re-read the identified source records so a stale snapshot does
+   not overwrite a later source edit. Idempotent source-identity upserts also
+   recover a target commit whose local acknowledgement was interrupted.
+7. Nightly and manual daily sync remain blocked until **all** historical batches
+   succeed. Super-admins can then **Activate** or **Pause nightly sync**. Normal
+   admins can run manual daily sync and retry failed runs, but cannot configure,
+   start historical loading, or activate the integration. A newer run prevents
+   replaying an older run into a newer target state.
+
+Target primary keys are `(organization_id, source_id)`. Existing IDs are updated,
+not duplicated; only new IDs are inserted. Each daily run cursor-sweeps all
+eligible source history, including old dates, to catch edits and hard deletions
+without relying on incomplete model-event hooks or a short lookback. Bounded
+target hash reads suppress unchanged writes. SQL Server statements are split
+below its 2,100-parameter ceiling, even for a 500-record transaction.
+
+After **every** source/export batch succeeds, reconciliation removes previously
+managed rows that are no longer eligible, in reverse feed order. Any failed
+source/export batch prevents the removal phase. Removal candidates are rechecked
+against the live source to avoid deleting a record restored during the sweep.
+Soft/hard-deleted employees and their dependent exports disappear; deactivated
+employees remain with `active=false`. Cancelled leaves/day detail disappear;
+other leave statuses are preserved. Unmanaged target rows and unselected
+optional feeds are not automatically purged.
+
+**Agreed source semantics**
+
+- **Timesheets are exported as recorded attendance**, without an approval flag,
+  approval claim, or approval filter. This intentionally replaces the initial
+  approved-only specification; there is no timesheet approval workflow in this
+  source application.
+- Punches come from actual ZKTeko responses, not reconstructed attendance pairs.
+  The vendor endpoint uses `pageNo`/`pageSize`; each response is durably stored
+  before requesting the next page, then warehouse exports use local ID cursors.
+  All available vendor history is paged with a fixed run end time. A failed
+  vendor page pauses that device at the failed page while other devices/feeds
+  continue; replay discovers subsequent pages. Malformed/error responses are
+  not treated as empty successes; repeated full pages fail rather than loop.
+- Only events whose PIN belongs to the organisation's eligible employees are
+  captured. Unmapped events are counted, not exported across tenant boundaries.
+  Captured employee identity is preserved if a PIN is later reused.
+  Direction stays unknown unless explicitly supplied; raw device state is
+  retained without inventing an in/out classification.
+- Device retention is not a deletion signal. Captured raw history is retained
+  when it disappears from the upstream API; employee deletion still removes its
+  warehouse punches. Historical device events already removed before initial
+  capture cannot be reconstructed. There is no vendor raw-event tombstone API
+  in the existing contract.
+- Locations/sites are the source `work_locations`. Rosters are actual
+  `employee_shifts` and recurring shift patterns, not fabricated dated rosters.
+  Exceptions preserve source late/early flags; missed punches apply to expected
+  attendance statuses, not leave/off-shift rows.
+
+#### Scheduler and summary email deployment
+
+Run Laravel's scheduler once per minute using the deployment's normal PHP user:
+
+```cron
+* * * * * cd /path/to/soja_ta && php artisan schedule:run >> /dev/null 2>&1
+```
+
+`warehouse:sync` creates at most one scheduled daily run per organisation/EAT date
+at **00:00 Africa/Nairobi**, only when enabled and historically complete.
+`warehouse:process` runs each minute, processes serial batches within a bounded
+invocation, and sends pending report emails. Checkpoints survive worker exits;
+restart the command to continue. No separate queue worker is required for this
+agent. On multiple application nodes, use a shared lock-capable cache and a
+correctly coordinated scheduler.
+
+Manual operational commands (after using authorised UI controls to create runs):
+
+```bash
+php artisan warehouse:process
+php artisan warehouse:process --batches=500
+php artisan schedule:list
+```
+
+`--batches` limits batch/state transitions per invocation (1-1000), not records
+per batch; the configured record cap remains 500. Long vendor/target requests
+may extend an invocation beyond its soft 45-second work budget.
+
+Configure Laravel's existing `MAIL_*` transport and verify delivery in the actual
+deployment. Log/array mailers, including non-delivering failover transports,
+are reported as delivery failures rather than falsely marked sent.
+One summary PDF is sent to the run's saved **Alert email** when
+historical loading finishes (including partial failures), then after each
+daily/manual run. A replay produces an updated outcome report. PDFs read only
+persisted feed counters and up to 20 recent retry failures, never the attendance
+tables. Full batch/attempt history stays in the source database. Counts represent
+acknowledgements, not separately recounted source/warehouse totals; an uncertain
+commit replay may be counted as unchanged.
+
+Mail/PDF delivery failures use the saved retry policy, are logged, and remain
+visible in Monitoring; **Retry PDF email** requeues an exhausted delivery.
+SMTP delivery is at-least-once if a process exits after sending but before
+recording success. No business records or credentials are attached to the PDF.
+Successful batch payload snapshots are cleared; failed snapshots are encrypted
+with `APP_KEY` for recovery. Plan retention/backups for raw history and run logs.
+
+#### Data dictionary, sample queries and export API
+
+Monitoring > **Documentation** shows all delivered columns, sample SQL Server
+queries, and a downloadable text data dictionary. `synced_at` is the last actual
+target write, not the last unchanged verification; freshness is shown by the
+last successful run. No biometric templates, credentials, leave reasons or
+emergency contacts are exported.
+
+The in-process agent and the read-only HTTP export share the same source
+projection/scoping service. An external API consumer can use:
+
+```http
+GET /api/warehouse/export/employees?limit=100
+Authorization: Bearer <Sanctum token>
+```
+
+Requires an organisation-scoped `admin`/`super-admin` and token ability
+`warehouse:read` (or `*`); other roles/scopes are rejected. Dataset keys are
+`organization`, `departments`, `locations`, `shifts`, `employees`, `rosters`,
+`assignments`, `punches`, `timesheets`, `leaves`, `leave_days`, `exceptions`.
+Responses contain `data`, `next_cursor`, `snapshot_upper_id`, `batch_size`;
+default limit is 100, maximum 500. Pass the opaque `next_cursor` unchanged in
+the next request, after acknowledging the current page; `null` means completion.
+Cursors are encrypted/authenticated and bound to organisation, dataset and ID
+horizon; altering or reusing one across feeds/tenants is rejected. Responses
+are non-cacheable; the endpoint is throttled to 120 requests/minute.
 
 #### Local MySQL mock (including XAMPP / `/opt/lampp`)
 
@@ -194,25 +354,24 @@ There is no automatic SQL Server-to-MySQL fallback.
 Focused tests:
 
 ```bash
-php artisan test --compact tests/Unit/CompanyIntegrationsViewTest.php tests/Unit/WarehouseTargetTest.php
+php artisan test --compact tests/Unit/CompanyIntegrationsViewTest.php tests/Unit/WarehouseTargetTest.php tests/Unit/WarehouseSyncTest.php
 ```
 
-An opt-in smoke test uses the local MySQL credentials already configured in
+Opt-in smoke tests use the local MySQL credentials already configured in
 SOJA-TA to create a uniquely named disposable database/account, exercises the
-generated mock script and real pre-flight, verifies authentication/permission
-failures and rollback, then drops only those test resources. The configured
+generated mock script and real pre-flight, verify authentication/permission
+failures, rollback, 500-record loads, old edits, deletions and duplicate-free
+daily upserts, then drop only those test resources. The configured
 MySQL account needs local DBA provisioning privileges. Application tables are
 not used as the target or modified by this test:
 
 ```bash
-WAREHOUSE_MYSQL_SMOKE=true php artisan test --compact tests/Unit/CompanyIntegrationsViewTest.php --filter='real local MySQL'
+WAREHOUSE_MYSQL_SMOKE=true php artisan test --compact tests/Unit/CompanyIntegrationsViewTest.php tests/Unit/WarehouseTargetTest.php tests/Unit/WarehouseSyncTest.php
 ```
 
-Initial loading, activation, manual/daily sync, operational run reconciliation,
-retry execution, alert delivery, business-table schema, data dictionary and
-sample-query exports remain disabled/deferred. Nightly scheduling at 00:00
-Africa/Nairobi (EAT) and historical edit/approval/deletion handling will be
-implemented with the integration agent in the next stage.
+Local MySQL and HTTP fakes do not certify SQL Server SQL execution, VPN/TLS,
+device history availability or real SMTP delivery. Provision and test the actual
+client infrastructure before activating a production integration.
 
 ### ElevateHR leave webhook
 
