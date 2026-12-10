@@ -28,6 +28,7 @@ class WarehouseConfiguration
             'retry_attempts' => $connection?->settings['retry_attempts'] ?? 3,
             'retry_wait_minutes' => $connection?->settings['retry_wait_minutes'] ?? 15,
             'alert_email' => $connection?->settings['alert_email'] ?? '',
+            'batch_size' => $connection?->settings['batch_size'] ?? 100,
         ];
     }
 
@@ -52,6 +53,7 @@ class WarehouseConfiguration
             'retry_attempts' => ['required', 'integer', 'between:0,10'],
             'retry_wait_minutes' => ['required', 'integer', 'between:1,1440'],
             'alert_email' => ['nullable', 'email:rfc', 'max:254'],
+            'batch_size' => ['required', 'integer', 'between:1,500'],
         ])->validate();
 
         if (array_diff(['employees', 'organisation', 'shifts'], $data['datasets']) !== []) {
@@ -61,6 +63,9 @@ class WarehouseConfiguration
         return DB::transaction(function () use ($organizationId, $data, $password) {
             $connection = WarehouseConnection::where('organization_id', $organizationId)->lockForUpdate()->first()
                 ?? new WarehouseConnection(['organization_id' => $organizationId]);
+            if ($connection->exists && $connection->syncRuns()->where('status', 'running')->exists()) {
+                throw ValidationException::withMessages(['operation' => 'Wait for the active warehouse run to finish before changing its configuration.']);
+            }
             Validator::make(['password' => $password], [
                 'password' => [$connection->exists ? 'nullable' : 'required', 'string', 'max:1024'],
             ])->validate();
@@ -75,12 +80,14 @@ class WarehouseConfiguration
                 'tls_server_name' => ($data['tls_server_name'] ?? '') ?: null,
                 'source_ips' => array_values(array_unique($data['source_ips'])),
                 'vpn_confirmed' => $data['vpn_confirmed'],
+                'enabled' => false,
                 'settings' => [
                     'datasets' => $data['datasets'],
                     'lookback_days' => (int) $data['lookback_days'],
                     'retry_attempts' => (int) $data['retry_attempts'],
                     'retry_wait_minutes' => (int) $data['retry_wait_minutes'],
                     'alert_email' => ($data['alert_email'] ?? '') ?: null,
+                    'batch_size' => (int) $data['batch_size'],
                     'schedule' => '00:00',
                     'timezone' => 'Africa/Nairobi',
                     'deletion_policy' => 'remove',
