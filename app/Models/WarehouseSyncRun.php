@@ -23,6 +23,7 @@ class WarehouseSyncRun extends Model
             'started_at' => 'datetime',
             'finished_at' => 'datetime',
             'report_available_at' => 'datetime',
+            'report_recipients' => 'array',
         ];
     }
 
