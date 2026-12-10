@@ -33,7 +33,12 @@ class WarehouseReports
                 try {
                     $this->assertDeliveringMailer(config('mail.default'));
                     $pdf = $this->pdf($run);
-                    Mail::to($run->report_email)->send(new WarehouseRunReportMail($run, $pdf));
+                    $mail = Mail::to($run->report_email);
+                    $cc = array_values(array_diff($run->report_recipients ?? [$run->report_email], [$run->report_email]));
+                    if ($cc !== []) {
+                        $mail->cc($cc);
+                    }
+                    $mail->send(new WarehouseRunReportMail($run, $pdf));
                     $run->update(['report_status' => 'sent', 'report_error' => null, 'report_available_at' => null]);
                 } catch (WarehouseCheckFailed|TransportExceptionInterface|PdfException $exception) {
                     $this->failed($run, $exception);
