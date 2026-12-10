@@ -48,6 +48,7 @@ beforeEach(function () {
     DB::table('organizations')->insert([['id' => 1], ['id' => 2]]);
     DB::table('users')->insert(['id' => 1]);
     (require database_path('migrations/2026_12_08_090000_create_warehouse_connections.php'))->up();
+    (require database_path('migrations/2026_12_09_090000_create_warehouse_sync_tables.php'))->up();
 });
 
 function integrationsForm(): array
@@ -142,7 +143,7 @@ test('configuration is removed when a super admin loses that role', function () 
         ->assertDontSee('aria-label="Configuration"', false);
 });
 
-test('unimplemented agent actions stay disabled but credential collection is enabled', function () {
+test('agent actions require setup and historical completion while credential collection remains enabled', function () {
     $this->actingAs(integrationsUser('super-admin'));
 
     $html = Volt::test('admin.account-settings.integrations.index')->html();
