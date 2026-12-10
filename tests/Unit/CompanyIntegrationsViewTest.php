@@ -49,6 +49,7 @@ beforeEach(function () {
     DB::table('users')->insert(['id' => 1]);
     (require database_path('migrations/2026_12_08_090000_create_warehouse_connections.php'))->up();
     (require database_path('migrations/2026_12_09_090000_create_warehouse_sync_tables.php'))->up();
+    (require database_path('migrations/2026_12_10_090000_add_report_recipients_to_warehouse_sync_runs.php'))->up();
 });
 
 function integrationsForm(): array
@@ -177,6 +178,34 @@ test('super admins save encrypted credentials without returning secrets in HTML 
         ->and(json_encode($component->snapshot))->not->toContain('test-only-password')
         ->and($connection->settings['schedule'])->toBe('00:00')
         ->and($connection->settings['timezone'])->toBe('Africa/Nairobi');
+});
+
+test('super admins can configure multiple warehouse alert email recipients', function () {
+    $this->actingAs(integrationsUser('super-admin'));
+    $form = array_replace(integrationsForm(), [
+        'alert_email' => 'it@example.test; operations@example.test, audit@example.test',
+    ]);
+
+    Volt::test('admin.account-settings.integrations.index')
+        ->set('form', $form)
+        ->call('saveConfiguration', 'test-only-password')
+        ->assertHasNoErrors();
+
+    expect(WarehouseConnection::sole()->settings['alert_emails'])
+        ->toBe(['it@example.test', 'operations@example.test', 'audit@example.test']);
+});
+
+test('every configured warehouse alert recipient must be a valid email address', function () {
+    $this->actingAs(integrationsUser('super-admin'));
+
+    Volt::test('admin.account-settings.integrations.index')
+        ->set('form', array_replace(integrationsForm(), [
+            'alert_email' => 'it@example.test, not-an-email',
+        ]))
+        ->call('saveConfiguration', 'test-only-password')
+        ->assertHasErrors(['alert_emails.1']);
+
+    expect(WarehouseConnection::count())->toBe(0);
 });
 
 test('blank passwords retain the credential and new passwords rotate it', function () {
