@@ -22,15 +22,6 @@
     @if ($configurationSaved)
         <p class="dw-notice dw-success" role="status">Configuration saved. Re-run pre-flight checks after every save.</p>
     @endif
-    @if ($errors->any())
-        <div class="dw-notice dw-failure" role="alert">
-            <div><strong>Unable to complete the operation</strong><ul class="mb-0">
-                @foreach ($errors->all() as $error)
-                    <li>{{ $error }}</li>
-                @endforeach
-            </ul></div>
-        </div>
-    @endif
     <p class="dw-muted" wire:dirty>Unsaved changes. Save before testing.</p>
     <div wire:loading wire:target="runPreflight" role="status">
         <p class="dw-notice">Running pre-flight checks. Please wait; no initial load or business-data sync will be performed.</p>
@@ -103,11 +94,11 @@
             <div class="dw-card">
                 <h3>Target schema</h3>
                 <div class="dw-field"><label for="dw-schema">Schema name</label><input id="dw-schema" wire:model="form.schema_name" type="text" autocomplete="off"><small>SQL Server only. The MySQL mock uses its separate database instead of a SQL Server schema.</small></div>
-                <div class="dw-row"><div>Deletion handling<small>Deleted or cancelled records must be removed from the target. Final policy will be agreed with the schema.</small></div><span class="dw-badge">Pending</span></div>
-                <h3 class="dw-spaced">Planned tables</h3>
+                <div class="dw-row"><div>Deletion handling<small>Remove managed rows no longer eligible in the primary source. Reconciliation waits until every source/export batch succeeds.</small></div><span class="dw-badge">Remove</span></div>
+                <h3 class="dw-spaced">Delivered tables</h3>
                 <ul class="dw-list">
-                    @foreach ($datasets as $dataset)
-                        <li>{{ $dataset }}</li>
+                    @foreach ($warehouseTables as $key => $columns)
+                        <li>dw_{{ $key }}</li>
                     @endforeach
                 </ul>
             </div>
@@ -118,7 +109,7 @@
                 </div>
                 <pre class="dw-code" x-ref="dbaScript">{{ $dbaScript ?? 'Save the connection details to generate a provisioning script. No target SQL is executed automatically.' }}</pre>
                 <p class="dw-muted" x-text="copyMessage" role="status"></p>
-                <p class="dw-muted">Generated from the saved configuration, not unsaved edits. Ask the DBA to review and run it using a separate privileged account, then enter the service-account password in step 1. Only a dedicated probe table is created; business-data schema delivery is deferred.</p>
+                <p class="dw-muted">Generated from saved configuration. The DBA must provision all probe and business tables, including on an existing probe-only installation. An existing dedicated MySQL mock account keeps its password. The runtime account cannot create tables. Review the data dictionary before provisioning.</p>
             </div>
         </div>
     </div>
@@ -138,26 +129,27 @@
                         @endif
                     </div>
                 @endforeach
-                <p class="dw-muted">Selections are saved for the next implementation stage. No sync runs yet.</p>
+                <p class="dw-muted">Order: organisation, departments/locations, shifts, employees, roster/location assignments, raw-device capture, punches, timesheets, leave/day detail, exceptions. Optional feeds follow your selections.</p>
             </div>
             <div>
                 <div class="dw-card">
                     <h3>Sync policy</h3>
-                    <div class="dw-row"><div>Deleted records<small>Required behaviour: remove deleted or cancelled records from the warehouse.</small></div><span class="dw-badge">Pending implementation</span></div>
+                    <div class="dw-row"><div>Historical edits and deletions<small>All eligible IDs are swept with cursors, including older dates. Hash checks avoid rewriting unchanged rows. No expensive attendance counts are used.</small></div><span class="dw-badge">Reconcile</span></div>
+                    <div class="dw-field"><label for="dw-batch-size">Records per batch</label><input id="dw-batch-size" wire:model.number="form.batch_size" type="number" min="1" max="500"><small>Default 100; maximum 500. The next batch waits for the current batch's committed response. SQL Server statements are additionally split to respect its parameter limit.</small></div>
                     <div class="dw-field">
-                        <label for="dw-lookback">Lookback window</label>
+                        <label for="dw-lookback">Lookback preference</label>
                         <select id="dw-lookback" wire:model.number="form.lookback_days"><option value="3">3 days</option><option value="1">1 day</option><option value="7">7 days</option></select>
-                        <small>Change tracking must also capture older edits and after-the-fact approvals beyond this window.</small>
+                        <small>Retained for compatibility. Correctness is not limited to this window: the current agent cursor-scans all eligible history, including available device history.</small>
                     </div>
                 </div>
                 <div class="dw-card">
                     <h3>Schedule &amp; alerts</h3>
-                    <div class="dw-field"><label for="dw-schedule">Nightly run time (EAT / Africa/Nairobi)</label><input id="dw-schedule" type="time" value="00:00" readonly><small>Required schedule: 12:00 AM EAT. Not scheduled yet.</small></div>
+                    <div class="dw-field"><label for="dw-schedule">Nightly run time (EAT / Africa/Nairobi)</label><input id="dw-schedule" type="time" value="00:00" readonly><small>12:00 AM EAT after historical completion and activation. The deployment's Laravel scheduler must be running.</small></div>
                     <div class="dw-inline-fields">
                         <div class="dw-field"><label for="dw-attempts">Retry attempts</label><input id="dw-attempts" wire:model.number="form.retry_attempts" type="number" min="0" max="10"></div>
                         <div class="dw-field"><label for="dw-retry-wait">Wait (minutes)</label><input id="dw-retry-wait" wire:model.number="form.retry_wait_minutes" type="number" min="1" max="1440"></div>
                     </div>
-                    <div class="dw-field"><label for="dw-alert-email">Alert email</label><input id="dw-alert-email" wire:model="form.alert_email" type="email" placeholder="IT team email address" autocomplete="off"><small>Saved now; alert delivery will be implemented with the agent.</small></div>
+                    <div class="dw-field"><label for="dw-alert-email">Alert email</label><input id="dw-alert-email" wire:model="form.alert_email" type="email" placeholder="IT team email address" autocomplete="off"><small>Required before loading. One summary PDF is emailed after the historical run finishes (including partial failures), then after every daily/manual run. Failed delivery is retried and visible in Monitoring.</small></div>
                 </div>
             </div>
         </div>
@@ -177,7 +169,7 @@
                         <span class="dw-badge {{ ($check['status'] ?? '') === 'passed' ? 'dw-success' : (($check['status'] ?? '') === 'failed' ? 'dw-failure' : '') }}">{{ ucfirst($check['status'] ?? 'Not run') }}</span>
                     </div>
                 @endforeach
-                <p class="dw-muted">Save all edits and clear any unsaved password before testing. Only synthetic probe rows are written, inside a transaction that must be rolled back. Source sampling is a bounded organisation-scoped read; API export comes with the sync stage.</p>
+                <p class="dw-muted">Save all edits and clear any unsaved password before testing. Tests write only synthetic probe rows in a rolled-back transaction. All business tables and table-level grants must already be provisioned.</p>
                 @if ($latestRun)
                     <p class="dw-muted">Current configuration: {{ $latestRun->is_mock ? 'local mock' : 'SQL Server' }} / {{ $latestRun->status }}. Started {{ $latestRun->started_at->timezone('Africa/Nairobi')->format('d M Y H:i:s') }} EAT.</p>
                 @endif
@@ -193,14 +185,16 @@
                 @endif
             </div>
             <div class="dw-card">
-                <div class="dw-card-heading"><h3>Initial load</h3><button type="button" class="dw-button dw-primary" disabled aria-describedby="dw-pending">Start load</button></div>
-                @foreach ($datasets as $dataset)
+                <div class="dw-card-heading"><h3>Initial load</h3><button type="button" class="dw-button dw-primary" wire:click="startHistorical" wire:loading.attr="disabled" :disabled="@js(!$canStartHistorical) || saving || password !== ''" @disabled(!$canStartHistorical) aria-describedby="dw-pending">Start load</button></div>
+                @foreach ($warehouseTables as $key => $columns)
+                    @php($acknowledged = $historicalSync?->summary[$key]['acknowledged'] ?? null)
                     <div class="dw-load-row">
-                        <div><span>{{ $dataset }}</span><small>Not started</small></div>
-                        <div class="dw-progress" role="progressbar" aria-label="{{ $dataset }} initial load" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-valuetext="Not started"></div>
+                        <div><span>{{ $key }}</span><small>{{ $acknowledged === null ? 'Not started' : $acknowledged.' rows acknowledged' }}</small></div>
                     </div>
                 @endforeach
-                <p class="dw-muted">No existing data has been loaded. Counts will be measured by the agent.</p>
+                <p class="dw-muted">{{ $historicalComplete ? 'Historical loading is complete for this configuration.' : 'Daily sync remains blocked until all historical batches succeed. Retry a partial run in Monitoring > Run History.' }}</p>
+                <p class="dw-muted">The scheduler processes one acknowledged request/upload at a time. Exhausted batches retain their exact range and failure reasons; later batches continue. Percentages are not guessed or computed with full-table counts. Configure ZKTeko for this organisation before including punches.</p>
+                <p class="dw-muted">Saving configuration disables nightly sync and requires a new pre-flight and historical load for that version. Changes are blocked while a run is active.</p>
             </div>
         </div>
     </div>
@@ -208,7 +202,7 @@
     <div class="dw-footer">
         <button type="button" class="dw-button" @click="step = Math.max(0, step - 1)" :disabled="step === 0">Back</button>
         <button type="button" class="dw-button dw-primary" x-show="step < 3" @click="step = Math.min(3, step + 1)">Next</button>
-        <button type="button" class="dw-button dw-primary" x-show="step === 3" x-cloak disabled aria-describedby="dw-pending">Activate</button>
+        <button type="button" class="dw-button dw-primary" x-show="step === 3" x-cloak wire:click="setActivation({{ $integrationEnabled ? 'false' : 'true' }})" wire:loading.attr="disabled" :disabled="@js(!$integrationEnabled && (!$historicalComplete || $latestRun?->status !== 'passed')) || saving || password !== ''" @disabled(!$integrationEnabled && (!$historicalComplete || $latestRun?->status !== 'passed')) aria-describedby="dw-pending">{{ $integrationEnabled ? 'Pause nightly sync' : 'Activate' }}</button>
     </div>
     </fieldset>
     </form>
