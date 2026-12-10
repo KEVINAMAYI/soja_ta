@@ -27,7 +27,8 @@ class WarehouseConfiguration
             'lookback_days' => $connection?->settings['lookback_days'] ?? 3,
             'retry_attempts' => $connection?->settings['retry_attempts'] ?? 3,
             'retry_wait_minutes' => $connection?->settings['retry_wait_minutes'] ?? 15,
-            'alert_email' => $connection?->settings['alert_email'] ?? '',
+            'alert_email' => implode(', ', $connection?->settings['alert_emails']
+                ?? array_filter([$connection?->settings['alert_email'] ?? ''])),
             'batch_size' => $connection?->settings['batch_size'] ?? 100,
         ];
     }
@@ -36,6 +37,7 @@ class WarehouseConfiguration
     {
         Validator::make($form, ['source_ips' => ['present', 'string', 'max:2048']])->validate();
         $form['source_ips'] = preg_split('/[\s,;]+/', $form['source_ips'], -1, PREG_SPLIT_NO_EMPTY);
+        $form['alert_emails'] = preg_split('/[\s,;]+/', (string) ($form['alert_email'] ?? ''), -1, PREG_SPLIT_NO_EMPTY);
         $data = Validator::make($form, [
             'driver' => ['required', Rule::in(WarehouseConnection::allowsMysqlMock() ? ['sqlsrv', 'mysql_mock'] : ['sqlsrv'])],
             'host' => ['required', 'ipv4'],
@@ -52,7 +54,8 @@ class WarehouseConfiguration
             'lookback_days' => ['required', 'integer', Rule::in([1, 3, 7])],
             'retry_attempts' => ['required', 'integer', 'between:0,10'],
             'retry_wait_minutes' => ['required', 'integer', 'between:1,1440'],
-            'alert_email' => ['nullable', 'email:rfc', 'max:254'],
+            'alert_emails' => ['nullable', 'array', 'max:20'],
+            'alert_emails.*' => ['required', 'email:rfc', 'max:254', 'distinct'],
             'batch_size' => ['required', 'integer', 'between:1,500'],
         ])->validate();
 
@@ -86,7 +89,8 @@ class WarehouseConfiguration
                     'lookback_days' => (int) $data['lookback_days'],
                     'retry_attempts' => (int) $data['retry_attempts'],
                     'retry_wait_minutes' => (int) $data['retry_wait_minutes'],
-                    'alert_email' => ($data['alert_email'] ?? '') ?: null,
+                    'alert_email' => $data['alert_emails'][0] ?? null,
+                    'alert_emails' => array_values($data['alert_emails'] ?? []),
                     'batch_size' => (int) $data['batch_size'],
                     'schedule' => '00:00',
                     'timezone' => 'Africa/Nairobi',
