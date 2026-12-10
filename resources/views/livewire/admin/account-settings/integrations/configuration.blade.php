@@ -149,7 +149,7 @@
                         <div class="dw-field"><label for="dw-attempts">Retry attempts</label><input id="dw-attempts" wire:model.number="form.retry_attempts" type="number" min="0" max="10"></div>
                         <div class="dw-field"><label for="dw-retry-wait">Wait (minutes)</label><input id="dw-retry-wait" wire:model.number="form.retry_wait_minutes" type="number" min="1" max="1440"></div>
                     </div>
-                    <div class="dw-field"><label for="dw-alert-email">Alert email</label><input id="dw-alert-email" wire:model="form.alert_email" type="email" placeholder="IT team email address" autocomplete="off"><small>Required before loading. One summary PDF is emailed after the historical run finishes (including partial failures), then after every daily/manual run. Failed delivery is retried and visible in Monitoring.</small></div>
+                    <div class="dw-field"><label for="dw-alert-email">Alert email addresses</label><input id="dw-alert-email" wire:model="form.alert_email" type="text" placeholder="it@example.com, operations@example.com" autocomplete="off"><small>Enter up to 20 addresses separated by commas, semicolons or spaces. Required before loading. The primary address receives the summary PDF and additional addresses are copied on every completed run, including partial failures. Failed delivery is retried and visible in Monitoring.</small></div>
                 </div>
             </div>
         </div>
