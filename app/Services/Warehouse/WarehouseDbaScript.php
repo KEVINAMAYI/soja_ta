@@ -14,7 +14,7 @@ class WarehouseDbaScript
         $schema = $connection->schema_name;
 
         if ($connection->driver === 'mysql_mock') {
-            return <<<SQL
+            $probe = <<<SQL
 -- LOCAL MYSQL MOCK ONLY. Not a SQL Server or VPN certification.
 -- Run as a local DBA. Replace the password placeholder before execution.
 -- Use a NEW dedicated account; do not grant any other privileges or roles.
@@ -23,16 +23,17 @@ CREATE TABLE IF NOT EXISTS `{$database}`.`dw_connection_probe` (
     probe_id VARCHAR(36) NOT NULL PRIMARY KEY,
     payload VARCHAR(200) NOT NULL
 ) ENGINE=InnoDB;
-CREATE USER '{$username}'@'127.0.0.1' IDENTIFIED BY '<set a strong password>';
+CREATE USER IF NOT EXISTS '{$username}'@'127.0.0.1' IDENTIFIED BY '<set a strong password>';
 GRANT SELECT, INSERT, UPDATE, DELETE
     ON `{$database}`.`dw_connection_probe` TO '{$username}'@'127.0.0.1';
 -- Keep this dedicated probe table free of triggers.
 -- Enter the same service-account password in SOJA-TA.
--- No business-data tables are created by this script.
 SQL;
+
+            return $probe."\n".app(WarehouseSchema::class)->ddl($connection);
         }
 
-        return <<<SQL
+        $probe = <<<SQL
 -- SQL SERVER: DBA provisioning only. Review before execution.
 -- First create a NEW dedicated SQL login using your secure DBA process:
 -- CREATE LOGIN [{$username}] WITH PASSWORD = '<set a strong password>', CHECK_POLICY = ON;
@@ -59,8 +60,9 @@ GRANT SELECT, INSERT, UPDATE, DELETE, VIEW DEFINITION
 GO
 -- The runtime account cannot create/alter tables or provision schemas.
 -- Keep the dedicated probe table free of triggers.
--- No business-data tables or initial loads are included.
 -- DBA must independently audit cross-database access and role inheritance.
 SQL;
+
+        return $probe."\n".app(WarehouseSchema::class)->ddl($connection);
     }
 }
