@@ -188,6 +188,7 @@ beforeEach(function () {
     });
     (require database_path('migrations/2026_12_08_090000_create_warehouse_connections.php'))->up();
     (require database_path('migrations/2026_12_09_090000_create_warehouse_sync_tables.php'))->up();
+    (require database_path('migrations/2026_12_10_090000_add_report_recipients_to_warehouse_sync_runs.php'))->up();
     DB::table('users')->insert(['id' => 1]);
     foreach ([1, 2] as $org) {
         DB::table('organizations')->insert([
@@ -507,7 +508,7 @@ test('role-scoped controls cannot start another tenant run and expose real monit
 
 test('summary PDF mail uses saved counters without rereading attendance', function () {
     Mail::fake();
-    $connection = warehouseSyncConnection();
+    $connection = warehouseSyncConnection(['alert_email' => 'integration@example.test, copy@example.test']);
     $run = finishWarehouseRun(app(WarehouseSync::class)->start($connection->id, 'historical', 1));
     $businessReads = [];
     DB::listen(function ($query) use (&$businessReads) {
@@ -520,7 +521,8 @@ test('summary PDF mail uses saved counters without rereading attendance', functi
     Mail::assertSent(WarehouseRunReportMail::class, function ($mail) {
         $mail->build();
 
-        return $mail->hasTo('integration@example.test') && str_starts_with($mail->rawAttachments[0]['data'], '%PDF');
+        return $mail->hasTo('integration@example.test') && $mail->hasCc('copy@example.test')
+            && str_starts_with($mail->rawAttachments[0]['data'], '%PDF');
     });
     app(WarehouseReports::class)->sendPending();
     Mail::assertSentCount(1);
