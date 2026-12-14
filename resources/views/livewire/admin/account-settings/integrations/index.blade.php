@@ -409,7 +409,7 @@ new class extends Component {
                 </div>
                 <div class="dw-card">
                     <div class="dw-card-heading"><h3>Database setup script</h3></div>
-                    <div class="dw-code">Super-admins can copy the saved connection's provisioning script from Configuration &gt; Schema. The DBA provisions the probe and business tables; the runtime account receives only table-level DML grants.</div>
+                    <div class="dw-code">Not shown here...</div>
                     <p class="dw-muted">No database credentials are displayed in monitoring.</p>
                 </div>
             </div>
