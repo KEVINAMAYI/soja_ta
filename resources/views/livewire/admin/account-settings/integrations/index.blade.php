@@ -434,7 +434,7 @@ new class extends Component {
                 <div class="dw-card">
                     <div class="dw-card-heading"><h3>Sample queries (SQL Server)</h3></div>
                     <pre class="dw-code">{{ $sampleQueries }}</pre>
-                    <p class="dw-muted">Replace [soja_ta] with the provisioned schema if different. No credentials are included.</p>
+                    <p class="dw-muted">Replace [soja_ta] with the actual schema name if different (... Contact Support if needed...)</p>
                 </div>
             </div>
         </div>
