@@ -19,19 +19,19 @@
        Finished: {{ $run->finished_at?->timezone('Africa/Nairobi')->format('Y-m-d H:i:s') }} EAT |
        Batch limit: {{ $run->batch_size }}</p>
     <table>
-        <thead><tr><th>Feed</th><th>Acknowledged rows</th><th>Inserted/updated</th><th>Unchanged</th><th>Removals acknowledged</th><th>Raw punches imported</th><th>Unmapped device events</th></tr></thead>
+        <thead><tr><th>Feed</th><th>Acknowledged rows</th><th>Inserted/updated</th><th>Unchanged</th><th>Removals acknowledged</th>@if (isset($summary['raw_import']))<th>Raw punches imported</th><th>Unmapped device events</th>@endif</tr></thead>
         <tbody>
         @foreach ($summary as $dataset => $totals)
             <tr>
                 <td>{{ $dataset }}</td>
-                @foreach (['acknowledged', 'written', 'unchanged', 'deleted', 'raw_imported', 'raw_unmapped'] as $counter)
+                @foreach (isset($summary['raw_import']) ? ['acknowledged', 'written', 'unchanged', 'deleted', 'raw_imported', 'raw_unmapped'] : ['acknowledged', 'written', 'unchanged', 'deleted'] as $counter)
                     <td>{{ $totals[$counter] ?? 0 }}</td>
                 @endforeach
             </tr>
         @endforeach
         </tbody>
     </table>
-    <small>Totals come from persisted batch acknowledgements, not full attendance recounts. An interrupted commit replay may be counted as unchanged. Timesheets are exported as recorded, without an approval claim. Raw device direction is unknown unless explicitly supplied by ZKTeko. Unmapped events are not exported across organisation boundaries.</small>
+    <small>Totals come from persisted batch acknowledgements, not full attendance recounts. An interrupted commit replay may be counted as unchanged. Timesheets are exported as recorded, without an approval claim. @if (in_array('raw_import', $run->stages, true)) This run used the legacy raw device import. @else Punches are derived from saved attendance check-in and check-out times, not raw device events. @endif</small>
     <h2>Latest failure attempts (up to 20)</h2>
     <table>
         <thead><tr><th>Batch</th><th>Feed / operation</th><th>Attempt</th><th>Reason</th></tr></thead>

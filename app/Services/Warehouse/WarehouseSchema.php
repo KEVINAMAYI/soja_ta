@@ -29,9 +29,6 @@ class WarehouseSchema
         $stages = ['organization', 'departments', 'locations', 'shifts', 'employees', 'rosters', 'assignments'];
         foreach (['punches', 'timesheets', 'leaves', 'exceptions'] as $dataset) {
             if (in_array($dataset, $selected, true)) {
-                if ($dataset === 'punches') {
-                    $stages[] = 'raw_import';
-                }
                 $stages[] = $dataset;
                 if ($dataset === 'leaves') {
                     $stages[] = 'leave_days';
@@ -69,7 +66,7 @@ class WarehouseSchema
     {
         $text = "SOJA-TA SQL Server warehouse data dictionary\n\n";
         $text .= "Every table has organization_id (BIGINT), source_id (BIGINT), source_updated_at (DATETIME2, nullable), payload_hash (CHAR(64)) and synced_at (DATETIME2, last actual write rather than unchanged verification).\n";
-        $text .= "Primary key: (organization_id, source_id). IDs preserve primary-source identity; retries update rather than duplicate rows.\n";
+        $text .= "Primary key: (organization_id, source_id). IDs preserve primary-source identity except for attendance-derived punch IDs described below; retries update rather than duplicate rows.\n";
         $text .= "All business fields are nullable. Logical relationships use organization_id plus the referenced source ID. There are deliberately no physical foreign keys, so a failed parent batch does not prevent subsequent independent batches.\n";
         $text .= "Timestamps without an offset are Africa/Nairobi (EAT); date and time fields retain source business dates/times. Decimal hours use DECIMAL(12,2); coordinates use DECIMAL(10,7).\n\n";
         $text .= "Type key: id=BIGINT; string=NVARCHAR(255); text=NVARCHAR(MAX); time=VARCHAR(8); datetime=DATETIME2; date=DATE; decimal=DECIMAL(12,2); coordinate=DECIMAL(10,7); boolean=BIT; integer=INT.\n\n";
@@ -85,13 +82,13 @@ class WarehouseSchema
         $text .= "- departments: source department IDs; unit_id is a source hierarchy reference, not a separately delivered units dimension.\n";
         $text .= "- locations: work_locations; branches/client/remote/adhoc locations represent available sites. Assignments link employees to these locations.\n";
         $text .= "- shifts: recurring shift times and pattern_days as source JSON; rosters: employee_shifts, not a fabricated dated roster.\n";
-        $text .= "- punches: durable captured ZKTeko responses; vendor_log_id plus device_sn identifies the vendor event. source_id is the local raw-store ID. Captured employee identity is not reassigned when the same PIN is reused. direction stays NULL unless explicitly provided; vendor_state preserves supplied inOutState/attState/verifyMode without guessing semantics.\n";
+        $text .= "- punches: derived from saved attendance check-in and check-out timestamps, not raw device events. source_id is attendance ID * 2 - 1 for check-in and attendance ID * 2 for check-out; direction is in/out. Device, PIN, vendor identity and state are unavailable and null. Warehouse sync does not contact devices.\n";
         $text .= "- timesheets: individual source attendance rows, as recorded, with no approval claim or approval filter. Null punches and all attendance statuses are preserved.\n";
         $text .= "- leaves: source records in every status except cancelled. leave_days supplies fractional/holiday day detail. Leave reasons and emergency contacts are not exported.\n";
         $text .= "- exceptions: one row per exceptional attendance ID; late/early flags come from source; missed punches apply to clocked_in/clocked_out/unchecked_in/absent statuses, not leave/off-shift records.\n\n";
         $text .= "Reconciliation:\nDaily runs sweep all eligible source IDs using keyset cursors to detect older edits and hard deletions, without full-data counts or offset pagination. Target hashes suppress unchanged writes. Removals run in reverse feed order only after all source/export batches succeed; only records previously managed by this integration are removed.\n";
         $text .= "Deleted employees (including soft-deleted/system users) and their dependent exported rows are excluded. Deactivation alone is an active=false update, not deletion. Unselected optional datasets are not purged automatically.\n";
-        $text .= "Raw capture reads all history available from configured ZKTeko devices with fixed run end time and vendor pageNo/pageSize. Device retention/absence is not a deletion signal: captured raw history is retained. Source employee deletion removes its managed target punches on the next successful reconciliation. Missing upstream raw-event deletion APIs cannot provide tombstones.\n";
+        $text .= "Attendance-derived punch edits and deletions are reconciled like other managed rows. Additional raw events, including ignored duplicate scans, cannot be recovered from attendance records.\n";
         $text .= "Reports use persisted acknowledgements and retry logs. Counts are not independently measured whole-table source/target totals. An interrupted commit replay may count an already-applied write as unchanged.\n";
 
         return $text;

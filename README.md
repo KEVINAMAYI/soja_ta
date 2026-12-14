@@ -122,8 +122,9 @@ request-body capture in production.
 
 1. Run `php artisan migrate` on deployment. The warehouse migration adds
    connection/pre-flight tables plus durable sync runs, batches, attempt logs,
-   reconciliation identities and captured raw ZKTeko punches to SOJA-TA's existing
-   database. The source database can remain MySQL. For an existing pre-flight-only
+   reconciliation identities to SOJA-TA's existing database. The legacy raw-punch
+   table is retained for existing installations but is no longer populated by
+   warehouse sync. The source database can remain MySQL. For an existing pre-flight-only
    installation, apply `2026_12_09_090000_create_warehouse_sync_tables.php`.
 2. Open **Configuration > Connection** as a `super-admin`. Enter a dedicated SQL
    login, target database, private IPv4 address and TCP port. Database, login and
@@ -183,14 +184,13 @@ historical completion for that configuration version.
 
 #### Historical load, retries and daily sync
 
-1. Configure the organisation's existing ZKTeko connection and device serial
-   numbers before selecting punches. No mock device transactions or successful
-   loads are fabricated. The warehouse's MySQL mock flag does **not** mock ZKTeko.
+1. Select the desired datasets. Punches use saved attendance check-in and
+   check-out times and do not require a device connection during warehouse sync.
 2. Select **Test & go live > Start load** after pre-flight passes. This records a
    durable run; the scheduler/command processes it independently of the browser.
 3. Feeds run in this order: minimal organisation row, departments, locations/sites,
-   shifts, employees, employee-shift rosters, location assignments, raw-device
-   capture, punches, timesheets, leave records/day detail, exceptions. Optional
+   shifts, employees, employee-shift rosters, location assignments, punches,
+   timesheets, leave records/day detail, exceptions. Optional
    feeds follow saved selections. The first seven dependency feeds are required.
 4. Source reads use ID keyset cursors (`id > last_id`), a fixed upper ID per feed,
    and bounded projections; no offset pagination or full attendance counts.
@@ -236,23 +236,13 @@ optional feeds are not automatically purged.
   approval claim, or approval filter. This intentionally replaces the initial
   approved-only specification; there is no timesheet approval workflow in this
   source application.
-- Punches come from actual ZKTeko responses, not reconstructed attendance pairs.
-  The vendor endpoint uses `pageNo`/`pageSize`; each response is durably stored
-  before requesting the next page, then warehouse exports use local ID cursors.
-  All available vendor history is paged with a fixed run end time. A failed
-  vendor page pauses that device at the failed page while other devices/feeds
-  continue; replay discovers subsequent pages. Malformed/error responses are
-  not treated as empty successes; repeated full pages fail rather than loop.
-- Only events whose PIN belongs to the organisation's eligible employees are
-  captured. Unmapped events are counted, not exported across tenant boundaries.
-  Captured employee identity is preserved if a PIN is later reused.
-  Direction stays unknown unless explicitly supplied; raw device state is
-  retained without inventing an in/out classification.
-- Device retention is not a deletion signal. Captured raw history is retained
-  when it disappears from the upstream API; employee deletion still removes its
-  warehouse punches. Historical device events already removed before initial
-  capture cannot be reconstructed. There is no vendor raw-event tombstone API
-  in the existing contract.
+- Punches are derived from saved attendance check-in and check-out timestamps;
+  they are not raw device events and may include manually recorded attendance.
+  Their stable source IDs are attendance ID * 2 - 1 for check-in and * 2 for
+  check-out. Device identity, vendor log ID, PIN, and vendor state are null.
+  Missing timestamps produce no event. Warehouse sync never connects to devices.
+  Existing managed raw-punch rows are replaced or removed during successful
+  reconciliation, so downstream consumers must account for the identity change.
 - Locations/sites are the source `work_locations`. Rosters are actual
   `employee_shifts` and recurring shift patterns, not fabricated dated rosters.
   Exceptions preserve source late/early flags; missed punches apply to expected

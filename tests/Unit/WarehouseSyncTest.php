@@ -16,7 +16,6 @@ use App\Services\Warehouse\WarehouseTarget;
 use App\Services\Warehouse\WarehouseWriter;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Schema\Blueprint;
-use Illuminate\Http\Client\Factory;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Mail;
@@ -226,30 +225,7 @@ beforeEach(function () {
     }
     $this->writer = new RecordingWarehouseWriter;
     $this->app->instance(WarehouseWriter::class, $this->writer);
-    fakeWarehouseDevicePages();
 });
-
-function fakeWarehouseDevicePages(?Closure $intercept = null): void
-{
-    Http::swap(new Factory);
-    Http::preventStrayRequests();
-    Http::fake(function ($request) use ($intercept) {
-        $page = (int) $request['pageNo'];
-        if ($intercept && ($response = $intercept($page)) !== null) {
-            return $response;
-        }
-        $transactions = [
-            ['logId' => 100, 'pin' => '001', 'eventTime' => '2001-01-01 08:00:00', 'eventNo' => 0, 'direction' => 'in'],
-            ['logId' => 101, 'pin' => '003', 'eventTime' => '2001-01-01 08:15:00', 'eventNo' => 0],
-            ['logId' => 102, 'pin' => '006', 'eventTime' => '2001-01-01 17:00:00', 'eventNo' => 0, 'direction' => 'out'],
-            ['logId' => 103, 'pin' => '002', 'eventTime' => '2001-01-01 17:00:00', 'eventNo' => 0],
-            ['logId' => -1, 'eventNo' => 99],
-        ];
-        $size = (int) $request['pageSize'];
-
-        return Http::response(['code' => 0, 'data' => array_slice($transactions, ($page - 1) * $size, $size)]);
-    });
-}
 
 function warehouseSyncConnection(array $settings = []): WarehouseConnection
 {
@@ -292,6 +268,10 @@ function warehouseSyncUser(string $role = 'super-admin', int $organizationId = 1
 }
 
 test('historical feeds follow dependency order, cursor through old records and never leak tenants', function () {
+    Http::fake();
+    DB::table('organizations')->where('id', 1)->update([
+        'zkbio_enabled' => false, 'zkbio_base_url' => null, 'zkbio_access_token' => null, 'zkbio_device_sn' => null,
+    ]);
     $connection = warehouseSyncConnection();
     $run = finishWarehouseRun(app(WarehouseSync::class)->start($connection->id, 'historical', 1));
 
@@ -306,9 +286,10 @@ test('historical feeds follow dependency order, cursor through old records and n
         ->and(count($this->writer->rows['assignments']))->toBe(1)
         ->and(count($this->writer->rows['leaves']))->toBe(2)
         ->and(count($this->writer->rows['leave_days']))->toBe(2)
-        ->and(count($this->writer->rows['punches']))->toBe(3)
-        ->and($run->summary['raw_import']['raw_unmapped'])->toBe(1)
-        ->and(DB::table('warehouse_raw_punches')->count())->toBe(3);
+        ->and(array_keys($this->writer->rows['punches']))->toBe(['1:1', '1:2', '1:5', '1:6'])
+        ->and($this->writer->rows['punches']['1:1']['direction'])->toBe('in')
+        ->and($this->writer->rows['punches']['1:2']['direction'])->toBe('out')
+        ->and($this->writer->rows['punches']['1:1']['vendor_log_id'])->toBeNull();
     $uploads = array_values(array_filter($this->writer->calls, fn ($call) => $call['operation'] === 'upload' && $call['ids'] !== []));
     expect(array_values(array_unique(array_column($uploads, 'dataset'))))->toBe([
         'organization', 'departments', 'locations', 'shifts', 'employees', 'rosters', 'assignments', 'punches', 'timesheets', 'leaves', 'leave_days', 'exceptions',
@@ -319,7 +300,91 @@ test('historical feeds follow dependency order, cursor through old records and n
     expect($run->batches()->where('dataset', 'employees')->where('operation', 'export')->pluck('cursor_from')->all())->toBe([0, 3])
         ->and($this->writer->rows['timesheets']['1:1']['date'])->toBe('2001-01-01')
         ->and($this->writer->rows['employees']['1:6']['active'])->toBe(0);
-    Http::assertSent(fn ($request) => $request['pageNo'] === 2 || $request['pageNo'] === '2');
+    expect($run->stages)->not->toContain('raw_import');
+    Http::assertNothingSent();
+});
+
+test('punch cursors split attendance pairs and reconcile edited and removed timestamps', function () {
+    Http::fake();
+    $connection = warehouseSyncConnection(['batch_size' => 1]);
+    $sync = app(WarehouseSync::class);
+    $run = finishWarehouseRun($sync->start($connection->id, 'historical', 1));
+    expect($run->batches()->where('dataset', 'punches')->where('operation', 'export')->pluck('cursor_from')->all())
+        ->toBe([0, 1, 2, 5]);
+    DB::table('attendances')->where('id', 1)->update([
+        'check_in_time' => '2001-01-01 09:00:00', 'check_out_time' => null,
+    ]);
+    $run = finishWarehouseRun($sync->start($connection->id, 'daily', 1));
+    expect($run->status)->toBe('succeeded')
+        ->and($this->writer->rows['punches']['1:1']['event_time'])->toBe('2001-01-01 09:00:00')
+        ->and($this->writer->rows['punches'])->not->toHaveKey('1:2')
+        ->and($this->writer->rows['punches'])->toHaveKeys(['1:5', '1:6']);
+    Http::assertNothingSent();
+});
+
+test('a legacy run waiting for device discovery resumes from saved attendance without device requests', function () {
+    Http::fake();
+    $connection = warehouseSyncConnection();
+    $sync = app(WarehouseSync::class);
+    $run = $sync->start($connection->id, 'historical', 1);
+    $stages = $run->stages;
+    $punchStage = array_search('punches', $stages, true);
+    array_splice($stages, $punchStage, 0, 'raw_import');
+    $run->update(['stages' => $stages, 'stage_index' => $punchStage]);
+    $batch = $run->batches()->create([
+        'stage_index' => $punchStage, 'dataset' => 'raw_import', 'operation' => 'discover',
+        'status' => 'retry', 'available_at' => now()->addHour(), 'last_error' => 'Missing device connection.',
+    ]);
+    $run = finishWarehouseRun($run);
+    expect($run->status)->toBe('succeeded')
+        ->and($batch->fresh()->status)->toBe('skipped')
+        ->and($this->writer->rows['punches'])->toHaveKeys(['1:1', '1:2', '1:5', '1:6']);
+    Http::assertNothingSent();
+});
+
+test('a legacy run already past punches rescans and reconciles old punch identities', function () {
+    Http::fake();
+    $connection = warehouseSyncConnection();
+    $sync = app(WarehouseSync::class);
+    $run = $sync->start($connection->id, 'historical', 1);
+    $stages = $run->stages;
+    $punchStage = array_search('punches', $stages, true);
+    array_splice($stages, $punchStage, 0, 'raw_import');
+    $run->update([
+        'stages' => $stages, 'stage_index' => $punchStage + 2,
+        'progress' => ['punches' => ['cursor' => 999], 'delete:punches' => ['cursor' => 999]],
+    ]);
+    DB::table('warehouse_sync_records')->insert([
+        'warehouse_connection_id' => $connection->id, 'dataset' => 'punches',
+        'source_id' => 99, 'last_seen_run_id' => $run->id,
+    ]);
+    $this->writer->rows['punches']['1:99'] = ['source_id' => 99];
+    $run = finishWarehouseRun($run);
+    expect($run->status)->toBe('succeeded')
+        ->and($this->writer->rows['punches'])->toHaveKeys(['1:1', '1:2', '1:5', '1:6'])
+        ->and($this->writer->rows['punches'])->not->toHaveKey('1:99');
+    Http::assertNothingSent();
+});
+
+test('retrying a legacy partial run skips obsolete device failures and rescans punches', function () {
+    Http::fake();
+    $connection = warehouseSyncConnection();
+    $sync = app(WarehouseSync::class);
+    $run = $sync->start($connection->id, 'historical', 1);
+    $stages = $run->stages;
+    $punchStage = array_search('punches', $stages, true);
+    array_splice($stages, $punchStage, 0, 'raw_import');
+    $run->update(['stages' => $stages, 'stage_index' => count($stages), 'status' => 'partial']);
+    $batch = $run->batches()->create([
+        'stage_index' => $punchStage, 'dataset' => 'raw_import', 'operation' => 'discover',
+        'status' => 'failed', 'last_error' => 'Missing device connection.',
+    ]);
+    $sync->retry($connection->id, $run->id);
+    $run = finishWarehouseRun($run);
+    expect($run->status)->toBe('succeeded')
+        ->and($batch->fresh()->status)->toBe('skipped')
+        ->and($this->writer->rows['punches'])->toHaveKeys(['1:1', '1:2', '1:5', '1:6']);
+    Http::assertNothingSent();
 });
 
 test('retries wait, log every reason, continue past exhausted ranges and block daily sync until replay succeeds', function () {
@@ -383,7 +448,6 @@ test('daily reconciliation applies old edits, inserts new identities and removes
         ->and($this->writer->rows['leave_days'])->not->toHaveKey('1:1')
         ->and($run->summary['employees']['deleted'])->toBe(1)
         ->and(count($this->writer->rows['punches']))->toBe(2)
-        ->and(DB::table('warehouse_raw_punches')->where('vendor_log_id', '101')->value('employee_id'))->toBe(3)
         ->and($run->summary['locations']['written'])->toBe(0)
         ->and($run->summary['locations']['unchanged'])->toBe(1);
 });
@@ -412,24 +476,6 @@ test('a failed source page is not mistaken for completion and its remaining curs
     $sync->retry($connection->id, $run->id);
     $run = finishWarehouseRun($run);
     expect($run->status)->toBe('succeeded')->and(count($this->writer->rows['departments']))->toBe(4);
-});
-
-test('an unsuccessful vendor page retains its checkpoint and replay imports following pages before completing punches', function () {
-    $fail = true;
-    fakeWarehouseDevicePages(function ($page) use (&$fail) {
-        return $page === 2 && $fail ? Http::response([], 503) : null;
-    });
-    $connection = warehouseSyncConnection(['retry_attempts' => 0]);
-    $sync = app(WarehouseSync::class);
-    $run = finishWarehouseRun($sync->start($connection->id, 'historical', 1));
-    expect($run->status)->toBe('partial')->and(count($this->writer->rows['punches']))->toBe(2);
-    $failed = $run->batches()->where('status', 'failed')->sole();
-    expect($failed->context['page'])->toBe(2)->and($failed->last_error)->toContain('HTTP 503');
-    $fail = false;
-    $sync->retry($connection->id, $run->id);
-    $run = finishWarehouseRun($run);
-    expect($run->status)->toBe('succeeded')->and(count($this->writer->rows['punches']))->toBe(3)
-        ->and($run->summary['punches']['acknowledged'])->toBe(3);
 });
 
 test('an interrupted worker records the lost acknowledgement and safely replays an already committed identity', function () {
@@ -572,30 +618,6 @@ test('partial daily runs do not delete records, and retry uploads use current so
     $run = finishWarehouseRun($run);
     expect($run->status)->toBe('succeeded')->and($this->writer->rows['employees'])->not->toHaveKey('1:3')
         ->and($this->writer->rows['employees']['1:1']['name'])->toBe('Edited while awaiting retry');
-});
-
-test('malformed device pages and repeated full pages cannot silently complete historical loading', function () {
-    fakeWarehouseDevicePages(fn () => Http::response(['code' => 0, 'data' => null]));
-    $connection = warehouseSyncConnection(['retry_attempts' => 0]);
-    $sync = app(WarehouseSync::class);
-    $run = finishWarehouseRun($sync->start($connection->id, 'historical', 1));
-    expect($run->status)->toBe('partial')->and($connection->fresh()->historicalComplete())->toBeFalse()
-        ->and($run->batches()->where('status', 'failed')->sole()->last_error)->toContain('malformed');
-    fakeWarehouseDevicePages(fn () => Http::response(['code' => 0, 'data' => [
-        ['logId' => 100, 'pin' => '001', 'eventTime' => '2001-01-01 08:00:00', 'eventNo' => 0],
-        ['logId' => 101, 'pin' => '003', 'eventTime' => '2001-01-01 08:15:00', 'eventNo' => 0],
-    ]]));
-    $sync->retry($connection->id, $run->id);
-    $run = finishWarehouseRun($run);
-    expect($run->status)->toBe('partial')
-        ->and($run->batches()->where('status', 'failed')->sole()->last_error)->toContain('repeated the previous full page');
-    fakeWarehouseDevicePages(fn () => Http::response(['code' => 0, 'data' => [
-        ['logId' => 102, 'pin' => '006', 'eventTime' => '2001-01-01 17:00:00'],
-    ]]));
-    $sync->retry($connection->id, $run->id);
-    $run = finishWarehouseRun($run);
-    expect($run->status)->toBe('partial')
-        ->and($run->batches()->where('status', 'failed')->sole()->last_error)->toContain('missing a valid event type');
 });
 
 test('SQL Server uploads split a 500-row batch below its 2100-parameter ceiling within one transaction', function () {

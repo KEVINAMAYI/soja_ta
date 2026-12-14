@@ -19,7 +19,6 @@ class WarehouseSync
         protected WarehouseSchema $schema,
         protected WarehouseSource $source,
         protected WarehouseWriter $writer,
-        protected WarehousePunchImport $punches,
     ) {}
 
     public function start(int $connectionId, string $kind, ?int $userId = null, ?string $scheduledFor = null): WarehouseSyncRun
@@ -43,7 +42,7 @@ class WarehouseSync
                 throw new WarehouseCheckFailed('This configuration already has a historical load. Retry its failed batches instead.');
             }
             $stages = $this->schema->stages($connection);
-            $cleanup = array_map(fn ($stage) => 'delete:'.$stage, array_reverse(array_diff($stages, ['raw_import'])));
+            $cleanup = array_map(fn ($stage) => 'delete:'.$stage, array_reverse($stages));
             $reportRecipients = $this->reportRecipients($connection);
 
             return $connection->syncRuns()->create([
@@ -84,6 +83,7 @@ class WarehouseSync
                 throw new WarehouseCheckFailed('Wait for the active warehouse run before retrying.');
             }
             DB::transaction(function () use ($run) {
+                $this->upgradeLegacyRun($run);
                 $run->batches()->where('status', 'failed')->update([
                     'status' => 'pending', 'retry_count' => 0, 'available_at' => null,
                 ]);
@@ -139,6 +139,7 @@ class WarehouseSync
             if ($run->configuration_version !== $connection->configuration_version) {
                 throw new WarehouseCheckFailed('An active run has an obsolete configuration. Operator intervention is required.');
             }
+            $this->upgradeLegacyRun($run);
             $batch = $run->batches()->whereIn('status', ['pending', 'retry', 'running'])
                 ->orderBy('stage_index')->orderBy('id')->first();
             if ($batch?->status === 'running') {
@@ -163,6 +164,40 @@ class WarehouseSync
         } finally {
             $lock->release();
         }
+    }
+
+    protected function upgradeLegacyRun(WarehouseSyncRun $run): void
+    {
+        $stages = $run->stages;
+        $legacy = array_search('raw_import', $stages, true);
+        if ($legacy === false) {
+            return;
+        }
+        DB::transaction(function () use ($run, $stages, $legacy) {
+            $affected = $run->batches()->whereIn('status', ['pending', 'retry', 'running', 'failed'])
+                ->where(fn ($query) => $query->whereIn('dataset', ['raw_import', 'punches'])->orWhere('operation', 'delete'));
+            $ids = $affected->pluck('id');
+            DB::table('warehouse_sync_attempts')->whereIn('warehouse_sync_batch_id', $ids)->where('status', 'running')
+                ->update(['status' => 'failed', 'failure_reason' => 'Superseded by attendance-based punch export.', 'finished_at' => now()]);
+            $affected->update(['status' => 'skipped', 'available_at' => null, 'payload' => null]);
+            $stages[$legacy] = 'legacy_skipped';
+            $punchStage = array_search('punches', $stages, true);
+            $progress = $run->progress;
+            $summary = $run->summary;
+            unset($progress['punches'], $summary['punches']);
+            foreach (array_keys($progress) as $stage) {
+                if (str_starts_with($stage, 'delete:')) {
+                    unset($progress[$stage]);
+                }
+            }
+            DB::table('warehouse_sync_records')->where('warehouse_connection_id', $run->warehouse_connection_id)
+                ->where('dataset', 'punches')->where('last_seen_run_id', $run->id)
+                ->update(['last_seen_run_id' => 0]);
+            $run->update([
+                'stages' => $stages, 'progress' => $progress, 'summary' => $summary,
+                'stage_index' => $punchStage === false ? $run->stage_index : min($run->stage_index, $punchStage),
+            ]);
+        });
     }
 
     protected function prepare(WarehouseConnection $connection, WarehouseSyncRun $run): ?WarehouseSyncBatch
@@ -197,14 +232,10 @@ class WarehouseSync
 
             return null;
         }
-        if ($stage === 'raw_import') {
-            if ($run->batches()->where('stage_index', $run->stage_index)->exists()) {
-                $run->increment('stage_index');
+        if ($stage === 'legacy_skipped') {
+            $run->increment('stage_index');
 
-                return null;
-            }
-
-            return $run->batches()->create(['stage_index' => $run->stage_index, 'dataset' => 'raw_import', 'operation' => 'discover']);
+            return null;
         }
         $deleting = str_starts_with($stage, 'delete:');
         $dataset = $deleting ? substr($stage, 7) : $stage;
@@ -229,17 +260,8 @@ class WarehouseSync
             $result = [];
             $rows = [];
             $restored = [];
-            if ($batch->operation === 'discover') {
-                $result['devices'] = $this->punches->devices($connection->organization_id);
-            } elseif ($batch->operation === 'import') {
-                $context = $batch->context;
-                $result = $this->punches->fetch(
-                    $connection->organization_id, $context['device'], $context['page'],
-                    $run->batch_size, $context['end']
-                );
-                if ($result['more'] && ($context['previous_fingerprint'] ?? null) === $result['fingerprint']) {
-                    throw new WarehouseCheckFailed('ZKTeko repeated the previous full page. Pagination was stopped rather than claiming completion or looping indefinitely.');
-                }
+            if (! in_array($batch->operation, ['export', 'delete'], true)) {
+                throw new WarehouseCheckFailed('Unsupported warehouse batch operation.');
             } else {
                 $rows = $batch->payload;
                 if ($rows === null) {
@@ -290,14 +312,7 @@ class WarehouseSync
                     DB::table('warehouse_sync_records')->where('warehouse_connection_id', $connection->id)
                         ->where('dataset', $batch->dataset)->whereIn('source_id', $rows)->delete();
                 }
-                if ($batch->operation === 'discover') {
-                    foreach ($result['devices'] as $device) {
-                        $this->importBatch($run, $batch->stage_index, $device, 1, $run->started_at->timezone('Africa/Nairobi')->format('Y-m-d H:i:s'));
-                    }
-                } elseif ($batch->operation === 'import' && $result['more']) {
-                    $context = $batch->context;
-                    $this->importBatch($run, $batch->stage_index, $context['device'], $context['page'] + 1, $context['end'], $result['fingerprint']);
-                } elseif ($batch->operation === 'export' && $run->replaying
+                if ($batch->operation === 'export' && $run->replaying
                     && ($batch->context['continue_on_replay'] ?? false) && ! $batch->context['exhausted']) {
                     $run->batches()->create([
                         'stage_index' => $batch->stage_index, 'dataset' => $batch->dataset, 'operation' => 'export',
@@ -318,14 +333,6 @@ class WarehouseSync
         } catch (WarehouseCheckFailed|PDOException|ConnectionException|DecryptException $exception) {
             $this->fail($connection, $run->fresh(), $batch->fresh(), $exception);
         }
-    }
-
-    protected function importBatch(WarehouseSyncRun $run, int $stage, string $device, int $page, string $end, ?string $previousFingerprint = null): void
-    {
-        $run->batches()->create([
-            'stage_index' => $stage, 'dataset' => 'raw_import', 'operation' => 'import',
-            'context' => ['device' => $device, 'page' => $page, 'end' => $end, 'previous_fingerprint' => $previousFingerprint],
-        ]);
     }
 
     protected function advance(WarehouseSyncRun $run, WarehouseSyncBatch $batch): void

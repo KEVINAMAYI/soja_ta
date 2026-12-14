@@ -129,7 +129,7 @@
                         @endif
                     </div>
                 @endforeach
-                <p class="dw-muted">Order: organisation, departments/locations, shifts, employees, roster/location assignments, raw-device capture, punches, timesheets, leave/day detail, exceptions. Optional feeds follow your selections.</p>
+                <p class="dw-muted">Order: organisation, departments/locations, shifts, employees, roster/location assignments, punches, timesheets, leave/day detail, exceptions. Punches are derived from saved attendance check-in and check-out times; warehouse sync does not contact devices.</p>
             </div>
             <div>
                 <div class="dw-card">
@@ -193,7 +193,7 @@
                     </div>
                 @endforeach
                 <p class="dw-muted">{{ $historicalComplete ? 'Historical loading is complete for this configuration.' : 'Daily sync remains blocked until all historical batches succeed. Retry a partial run in Monitoring > Run History.' }}</p>
-                <p class="dw-muted">The scheduler processes one acknowledged request/upload at a time. Exhausted batches retain their exact range and failure reasons; later batches continue. Percentages are not guessed or computed with full-table counts. Configure ZKTeko for this organisation before including punches.</p>
+                <p class="dw-muted">The scheduler processes one acknowledged batch at a time. Exhausted batches retain their exact range and failure reasons; later batches continue. Percentages are not guessed or computed with full-table counts.</p>
                 <p class="dw-muted">Saving configuration disables nightly sync and requires a new pre-flight and historical load for that version. Changes are blocked while a run is active.</p>
             </div>
         </div>
