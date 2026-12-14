@@ -56,7 +56,7 @@
                         <span class="dw-badge">Disabled...</span>
                     </label>
                 </fieldset>
-                <p class="dw-muted">The VPN tunnel, source IP allowlisting and least-privilege service account require coordination with the client's network and database teams.</p>
+                <p class="dw-muted"></p>
             </div>
             <div class="dw-card">
                 <h3>SQL Server</h3>
@@ -68,7 +68,7 @@
                             <option value="mysql_mock" @disabled(!$allowMysqlMock)>Local MySQL mock - NOT SQL Server</option>
                         @endif
                     </select>
-                    <small>Changing the engine does not change the port automatically. SQL Server normally uses 1433; the local MySQL mock normally uses 3306.</small>
+                    <small></small>
                 </div>
                 @if ($allowMysqlMock)
                     <p class="dw-notice">Local mocks are limited to 127.0.0.1 and separate soja_warehouse_mock_* databases. Passing a mock is not proof of SQL Server, TLS or VPN readiness.</p>
@@ -80,11 +80,11 @@
                 <div class="dw-field">
                     <label for="dw-password">Password {{ $hasCredentials ? '(stored credential present)' : '' }}</label>
                     <input id="dw-password" type="password" x-model="password" autocomplete="new-password" placeholder="{{ $hasCredentials ? 'Leave blank to keep stored password' : 'Enter the service-account password' }}" aria-describedby="dw-password-help">
-                    <small id="dw-password-help">Encrypted at rest; never loaded back into this page. The input clears after each save attempt.</small>
+                    <small id="dw-password-help"></small>
                 </div>
                 <div class="dw-field"><label for="dw-tls-name">TLS certificate server name (SQL Server only)</label><input id="dw-tls-name" wire:model="form.tls_server_name" type="text" placeholder="sqlserver.client.internal" autocomplete="off"><small>Optional if the certificate covers the IP address. SQL Server encryption and certificate verification cannot be disabled.</small></div>
-                <div class="dw-field"><label for="dw-source-ips">Firewall-allowlisted SOJA source IPs</label><input id="dw-source-ips" wire:model="form.source_ips" type="text" placeholder="Comma-separated public egress IPs"><small>A record of the client's firewall configuration, not a rule applied by this application. Required for SQL Server; optional for a local mock.</small></div>
-                <label class="dw-check"><input type="checkbox" wire:model="form.vpn_confirmed"><span>The network team has provisioned the VPN and source-IP allowlisting (required for SQL Server).</span></label>
+                <div class="dw-field"><label for="dw-source-ips">Firewall-allowlisted SOJA source IPs</label><input id="dw-source-ips" wire:model="form.source_ips" type="text" placeholder="Comma-separated public egress IPs"><small></small></div>
+                <label class="dw-check"><input type="checkbox" wire:model="form.vpn_confirmed"><span>I have confirmed all details are correct.</span></label>
             </div>
         </div>
     </div>
