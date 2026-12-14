@@ -27,6 +27,7 @@ class WarehouseSchema
     {
         $selected = $connection->settings['datasets'];
         $stages = ['organization', 'departments', 'locations', 'shifts', 'employees', 'rosters', 'assignments'];
+        // TODO(ANYONE): Raw punch import was removed as agreed on Dec 14, 2026; it may be included later if needed.
         foreach (['punches', 'timesheets', 'leaves', 'exceptions'] as $dataset) {
             if (in_array($dataset, $selected, true)) {
                 $stages[] = $dataset;
