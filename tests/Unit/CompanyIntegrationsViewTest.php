@@ -91,6 +91,7 @@ test('company admins see monitoring without configuration or credential fields',
         ->assertDontSee('aria-label="Configuration"', false)
         ->assertDontSee('id="dw-host"', false)
         ->assertDontSee('id="dw-password"', false)
+        ->assertDontSee('id="dw-trust-certificate"', false)
         ->assertDontSee('Preview as');
 });
 
@@ -178,6 +179,31 @@ test('super admins save encrypted credentials without returning secrets in HTML 
         ->and(json_encode($component->snapshot))->not->toContain('test-only-password')
         ->and($connection->settings['schedule'])->toBe('00:00')
         ->and($connection->settings['timezone'])->toBe('Africa/Nairobi');
+});
+
+test('only super admins can opt into and persist the certificate verification exception', function () {
+    $this->actingAs(integrationsUser('super-admin'));
+    $component = Volt::test('admin.account-settings.integrations.index')
+        ->assertSee('id="dw-trust-certificate"', false)
+        ->assertSet('form.trust_server_certificate', false)
+        ->set('form', integrationsForm())
+        ->set('form.trust_server_certificate', true)
+        ->call('saveConfiguration', 'test-password')->assertHasNoErrors();
+    $connection = WarehouseConnection::sole();
+    expect($connection->trustsServerCertificate())->toBeTrue();
+    $version = $connection->configuration_version;
+    Volt::test('admin.account-settings.integrations.index')->assertSet('form.trust_server_certificate', true);
+    $component->set('form.trust_server_certificate', false)->call('saveConfiguration')->assertHasNoErrors();
+    expect($connection->fresh()->trustsServerCertificate())->toBeFalse()
+        ->and($connection->fresh()->configuration_version)->not->toBe($version);
+    $component->set('form.trust_server_certificate', 'yes')->call('saveConfiguration')
+        ->assertHasErrors(['trust_server_certificate']);
+
+    $this->actingAs(integrationsUser('admin'));
+    Volt::test('admin.account-settings.integrations.index')
+        ->set('form.trust_server_certificate', true)
+        ->call('saveConfiguration')->assertForbidden();
+    expect($connection->fresh()->trustsServerCertificate())->toBeFalse();
 });
 
 test('super admins can configure multiple warehouse alert email recipients', function () {
@@ -324,6 +350,22 @@ test('pre-flight persists real check results and never samples another organisat
         ->and($run->is_mock)->toBeTrue()
         ->and(array_column($run->checks, 'status'))->each->toBe('passed')
         ->and($run->finished_at)->not->toBeNull();
+});
+
+test('SQL Server pre-flight reports when certificate verification is disabled', function () {
+    $connection = app(WarehouseConfiguration::class)->save(1, integrationsForm(), 'test-password');
+    $connection->driver = 'sqlsrv';
+    $connection->settings = array_replace($connection->settings, ['trust_server_certificate' => true]);
+    $target = Mockery::mock(WarehouseTarget::class)->makePartial();
+    $target->shouldReceive('checkNetwork')->once();
+    $target->shouldReceive('connect')->once()->andReturn(new PDO('sqlite::memory:'));
+    $target->shouldReceive('checkPermissions')->once();
+    $target->shouldReceive('testRollback')->once();
+    $this->app->instance(WarehouseTarget::class, $target);
+
+    $run = app(WarehousePreflight::class)->run($connection, 1);
+    expect($run->status)->toBe('passed')
+        ->and($run->checks['login']['message'])->toContain('encryption', 'verification is disabled');
 });
 
 test('driver errors are redacted and dependent checks are skipped', function () {

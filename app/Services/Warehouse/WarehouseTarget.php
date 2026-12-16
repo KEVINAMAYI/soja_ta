@@ -93,16 +93,23 @@ class WarehouseTarget
         if (! in_array('sqlsrv', PDO::getAvailableDrivers(), true)) {
             throw new WarehouseCheckFailed('The PHP pdo_sqlsrv extension and Microsoft ODBC Driver 18 are required on the SOJA-TA server.');
         }
-        $dsn = "sqlsrv:Server={$connection->host},{$connection->port};Database={$connection->database}"
-            .';Driver={ODBC Driver 18 for SQL Server};Encrypt=yes;TrustServerCertificate=no;ConnectRetryCount=0;ConnectionPooling=0;LoginTimeout='.config('warehouse.connect_timeout');
-        if ($connection->tls_server_name) {
-            $dsn .= ';HostNameInCertificate='.$connection->tls_server_name;
-        }
 
-        return new PDO($dsn, $connection->username, $connection->password, [
+        return new PDO($this->sqlServerDsn($connection), $connection->username, $connection->password, [
             PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
             PDO::SQLSRV_ATTR_QUERY_TIMEOUT => config('warehouse.query_timeout'),
         ]);
+    }
+
+    protected function sqlServerDsn(WarehouseConnection $connection): string
+    {
+        $trustCertificate = $connection->trustsServerCertificate() ? 'yes' : 'no';
+        $dsn = "sqlsrv:Server={$connection->host},{$connection->port};Database={$connection->database}"
+            .";Driver={ODBC Driver 18 for SQL Server};Encrypt=yes;TrustServerCertificate={$trustCertificate};ConnectRetryCount=0;ConnectionPooling=0;LoginTimeout=".config('warehouse.connect_timeout');
+        if ($connection->tls_server_name && ! $connection->trustsServerCertificate()) {
+            $dsn .= ';HostNameInCertificate='.$connection->tls_server_name;
+        }
+
+        return $dsn;
     }
 
     public function probeTable(WarehouseConnection $connection): string

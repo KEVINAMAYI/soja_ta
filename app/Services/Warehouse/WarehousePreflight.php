@@ -52,9 +52,11 @@ class WarehousePreflight
                             break;
                         case 'login':
                             $pdo = $this->target->connect($connection);
-                            $message = $connection->driver === 'mysql_mock'
-                                ? 'Local MySQL mock sign-in succeeded. SQL Server TLS is not tested.'
-                                : 'SQL Server sign-in succeeded with encryption and certificate verification enabled.';
+                            $message = match (true) {
+                                $connection->driver === 'mysql_mock' => 'Local MySQL mock sign-in succeeded. SQL Server TLS is not tested.',
+                                $connection->trustsServerCertificate() => 'SQL Server sign-in succeeded with encryption, but server certificate verification is disabled.',
+                                default => 'SQL Server sign-in succeeded with encryption and certificate verification enabled.',
+                            };
                             break;
                         case 'permissions':
                             $this->target->checkPermissions($pdo, $connection);

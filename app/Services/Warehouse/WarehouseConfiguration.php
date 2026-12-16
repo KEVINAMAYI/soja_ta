@@ -21,6 +21,7 @@ class WarehouseConfiguration
             'username' => $connection?->username ?? '',
             'schema_name' => $connection?->schema_name ?? 'soja_ta',
             'tls_server_name' => $connection?->tls_server_name ?? '',
+            'trust_server_certificate' => $connection?->trustsServerCertificate() ?? false,
             'source_ips' => implode(', ', $connection?->source_ips ?? []),
             'vpn_confirmed' => $connection?->vpn_confirmed ?? false,
             'datasets' => $connection?->settings['datasets'] ?? array_keys(WarehouseConnection::DATASETS),
@@ -46,6 +47,7 @@ class WarehouseConfiguration
             'username' => ['required', 'regex:/^[A-Za-z][A-Za-z0-9_]{0,63}$/D'],
             'schema_name' => ['required', 'regex:/^[A-Za-z][A-Za-z0-9_]{0,63}$/D'],
             'tls_server_name' => ['nullable', 'string', 'max:253', 'regex:/^[A-Za-z0-9]+(?:[.-][A-Za-z0-9]+)*$/D'],
+            'trust_server_certificate' => ['required', 'boolean'],
             'source_ips' => ['required_if:driver,sqlsrv', 'array', 'max:20'],
             'source_ips.*' => ['ip'],
             'vpn_confirmed' => ['required', 'boolean', 'accepted_if:driver,sqlsrv'],
@@ -85,6 +87,7 @@ class WarehouseConfiguration
                 'vpn_confirmed' => $data['vpn_confirmed'],
                 'enabled' => false,
                 'settings' => [
+                    'trust_server_certificate' => (bool) $data['trust_server_certificate'],
                     'datasets' => $data['datasets'],
                     'lookback_days' => (int) $data['lookback_days'],
                     'retry_attempts' => (int) $data['retry_attempts'],

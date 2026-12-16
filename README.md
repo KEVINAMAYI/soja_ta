@@ -139,10 +139,13 @@ request-body capture in production.
    VPN or firewall.
 4. Install `pdo_sqlsrv` and **Microsoft ODBC Driver 18 for SQL Server** on the
    PHP runtime that serves SOJA-TA. The connection explicitly requests ODBC 18,
-   encryption and certificate validation. Install the client's CA in the
+   encryption and, by default, certificate validation. Install the client's CA in the
    runtime trust store. Supply the certificate DNS name in **TLS certificate
-   server name** when connecting by IP; certificate verification cannot be
-   disabled. See Microsoft's [encryption and certificate guidance](https://learn.microsoft.com/en-us/sql/connect/php/encryption-certificate-validation).
+   server name** when connecting by IP. After security approval, a super-admin can
+   opt in to **Trust SQL Server certificate without verification** for a specific
+   connection. Encryption remains enabled, but the server's identity is not verified;
+   the VPN does not replace verification. Saving requires a new pre-flight and
+   historical load. See Microsoft's [encryption and certificate guidance](https://learn.microsoft.com/en-us/sql/connect/php/encryption-certificate-validation).
 5. Save the settings, then open **Schema** and copy the DBA script. It is
    generated from the **saved** configuration and contains no stored password.
    The client's DBA must create a dedicated login, review/run the script and

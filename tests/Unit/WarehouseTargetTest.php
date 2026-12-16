@@ -61,6 +61,27 @@ test('an allowed SQL Server target still reports a missing driver instead of usi
     ])))->toThrow(WarehouseCheckFailed::class, 'pdo_sqlsrv');
 });
 
+test('SQL Server encryption stays enabled and certificate trust requires an explicit boolean opt-in', function () {
+    $target = new class extends WarehouseTarget
+    {
+        public function dsn(WarehouseConnection $connection): string
+        {
+            return $this->sqlServerDsn($connection);
+        }
+    };
+    $connection = warehouseTarget([
+        'driver' => 'sqlsrv', 'host' => '10.20.4.15', 'port' => 1433,
+        'tls_server_name' => 'sql.example.test', 'settings' => [],
+    ]);
+
+    expect($target->dsn($connection))->toContain('Encrypt=yes;TrustServerCertificate=no', 'HostNameInCertificate=sql.example.test');
+    $connection->settings = ['trust_server_certificate' => true];
+    expect($target->dsn($connection))->toContain('Encrypt=yes;TrustServerCertificate=yes')
+        ->not->toContain('HostNameInCertificate=');
+    $connection->settings = ['trust_server_certificate' => 'true'];
+    expect($target->dsn($connection))->toContain('Encrypt=yes;TrustServerCertificate=no');
+});
+
 test('TCP checks verify the actual port without claiming VPN readiness', function () {
     $server = stream_socket_server('tcp://127.0.0.1:0', $code, $message);
     $port = (int) substr(strrchr(stream_socket_get_name($server, false), ':'), 1);

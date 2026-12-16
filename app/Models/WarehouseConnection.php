@@ -50,6 +50,11 @@ class WarehouseConnection extends Model
             && $this->historical_configuration_version === $this->configuration_version;
     }
 
+    public function trustsServerCertificate(): bool
+    {
+        return ($this->settings['trust_server_certificate'] ?? false) === true;
+    }
+
     public static function allowsMysqlMock(): bool
     {
         return app()->environment(['local', 'development', 'testing'])

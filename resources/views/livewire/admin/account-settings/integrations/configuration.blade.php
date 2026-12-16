@@ -82,7 +82,9 @@
                     <input id="dw-password" type="password" x-model="password" autocomplete="new-password" placeholder="{{ $hasCredentials ? 'Leave blank to keep stored password' : 'Enter the service-account password' }}" aria-describedby="dw-password-help">
                     <small id="dw-password-help"></small>
                 </div>
-                <div class="dw-field"><label for="dw-tls-name">TLS certificate server name (SQL Server only)</label><input id="dw-tls-name" wire:model="form.tls_server_name" type="text" placeholder="sqlserver.client.internal" autocomplete="off"><small>Optional if the certificate covers the IP address. SQL Server encryption and certificate verification cannot be disabled.</small></div>
+                <div class="dw-field"><label for="dw-tls-name">TLS certificate server name (SQL Server only)</label><input id="dw-tls-name" wire:model="form.tls_server_name" type="text" placeholder="sqlserver.client.internal" autocomplete="off"><small>Optional if the certificate covers the IP address. Ignored when trusting the server certificate without verification.</small></div>
+                <label class="dw-check"><input id="dw-trust-certificate" type="checkbox" wire:model="form.trust_server_certificate" aria-describedby="dw-trust-certificate-help"><span>Trust SQL Server certificate without verification (SQL Server only)</span></label>
+                <p id="dw-trust-certificate-help" class="dw-notice">Security exception: the connection remains encrypted, but the server's certificate and identity are not verified. Enable only after security approval; a VPN does not replace certificate verification.</p>
                 <div class="dw-field"><label for="dw-source-ips">Firewall-allowlisted SOJA source IPs</label><input id="dw-source-ips" wire:model="form.source_ips" type="text" placeholder="Comma-separated public egress IPs"><small></small></div>
                 <label class="dw-check"><input type="checkbox" wire:model="form.vpn_confirmed"><span>I have confirmed all details are correct.</span></label>
             </div>
