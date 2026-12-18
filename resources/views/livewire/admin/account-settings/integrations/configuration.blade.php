@@ -84,7 +84,7 @@
                 </div>
                 <div class="dw-field"><label for="dw-tls-name">TLS certificate server name (SQL Server only)</label><input id="dw-tls-name" wire:model="form.tls_server_name" type="text" placeholder="sqlserver.client.internal" autocomplete="off"><small>Optional if the certificate covers the IP address. Ignored when trusting the server certificate without verification.</small></div>
                 <label class="dw-check"><input id="dw-trust-certificate" type="checkbox" wire:model="form.trust_server_certificate" aria-describedby="dw-trust-certificate-help"><span>Trust SQL Server certificate without verification (SQL Server only)</span></label>
-                <p id="dw-trust-certificate-help" class="dw-notice">Security exception: the connection remains encrypted, but the server's certificate and identity are not verified. Enable only after security approval; a VPN does not replace certificate verification.</p>
+                <p id="dw-trust-certificate-help" class="dw-notice">Security exception... the connection remains encrypted, but the server's certificate and identity are not verified. Cosmos not providing CA certs so we will disable cert trusting and checks for now....</p>
                 <div class="dw-field"><label for="dw-source-ips">Firewall-allowlisted SOJA source IPs</label><input id="dw-source-ips" wire:model="form.source_ips" type="text" placeholder="Comma-separated public egress IPs"><small></small></div>
                 <label class="dw-check"><input type="checkbox" wire:model="form.vpn_confirmed"><span>I have confirmed all details are correct.</span></label>
             </div>
@@ -95,7 +95,7 @@
         <div class="dw-columns">
             <div class="dw-card">
                 <h3>Target schema</h3>
-                <div class="dw-field"><label for="dw-schema">Schema name</label><input id="dw-schema" wire:model="form.schema_name" type="text" autocomplete="off"><small>SQL Server only. The MySQL mock uses its separate database instead of a SQL Server schema.</small></div>
+                <div class="dw-field"><label for="dw-schema">Schema name</label><input id="dw-schema" wire:model="form.schema_name" type="text" autocomplete="off"><small></small></div>
                 <div class="dw-row"><div>Deletion handling<small>Remove managed rows no longer eligible in the primary source. Reconciliation waits until every source/export batch succeeds.</small></div><span class="dw-badge">Remove</span></div>
                 <h3 class="dw-spaced">Delivered tables</h3>
                 <ul class="dw-list">
@@ -111,7 +111,7 @@
                 </div>
                 <pre class="dw-code" x-ref="dbaScript">{{ $dbaScript ?? 'Save the connection details to generate a provisioning script. No target SQL is executed automatically.' }}</pre>
                 <p class="dw-muted" x-text="copyMessage" role="status"></p>
-                <p class="dw-muted">Generated from saved configuration. The DBA must provision all probe and business tables, including on an existing probe-only installation. An existing dedicated MySQL mock account keeps its password. The runtime account cannot create tables. Review the data dictionary before provisioning.</p>
+                <p class="dw-muted">Generated from saved configuration.</p>
             </div>
         </div>
     </div>
@@ -162,7 +162,7 @@
             <div class="dw-card">
                 <div class="dw-card-heading"><h3>Pre-flight tests</h3><button type="button" class="dw-button dw-primary" wire:click="runPreflight" wire:loading.attr="disabled" :disabled="@js(!$hasCredentials) || saving || password !== ''" @disabled(!$hasCredentials)>Run tests</button></div>
                 @if ($summary['is_mock'] ?? false)
-                    <p class="dw-notice">LOCAL MYSQL MOCK: results do not certify SQL Server, TLS, VPN or production firewall readiness. Re-test on the real deployment.</p>
+                    <p class="dw-notice">LOCAL MYSQL MOCK: results do not certify SQL Server, TLS, VPN or production firewall readiness.</p>
                 @endif
                 @foreach ($checkLabels as $key => $test)
                     @php($check = $latestRun?->checks[$key] ?? null)

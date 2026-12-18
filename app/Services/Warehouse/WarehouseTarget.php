@@ -72,7 +72,15 @@ class WarehouseTarget
             $errorCode, $errorMessage, config('warehouse.connect_timeout')
         );
         if ($socket === false) {
-            throw new WarehouseCheckFailed('The configured TCP port could not be reached. Check the address, VPN route and firewall allowlisting.');
+            // log actual error for auditing purposes
+            // Logger::warning('Failed SQL Server network check.', [
+            //     'host' => $connection->host,
+            //     'port' => $connection->port,
+            //     'error_code' => $errorCode,
+            //     'error_message' => $errorMessage,
+            // ]);
+            
+            throw new WarehouseCheckFailed('The configured TCP port could not be reached. Check the address, VPN route and firewall allowlisting. '. $errorMessage);
         }
         fclose($socket);
     }
