@@ -9,7 +9,7 @@
     ],
     "license": "MIT",
     "require": {
-        "php": "^8.2",
+        "php": "^8.4",
         "barryvdh/laravel-dompdf": "^3.1",
         "firebase/php-jwt": "^7.0",
         "jantinnerezo/livewire-alert": "^4.0",
@@ -87,7 +87,7 @@
             "php-http/discovery": true
         },
         "platform": {
-            "php": "8.2.27"
+            "php": "8.4.0"
         }
     },
     "minimum-stability": "stable",

@@ -23,11 +23,22 @@ A modern **Laravel-based** employee time & attendance management system with **l
 
 Before you begin, make sure your system meets these requirements:
 
-- **PHP**: >= 8.1
+- **PHP**: >= 8.4 and < 9.0
 - **Composer**
 - **MySQL** / **MariaDB**
 - **Node.js** & **NPM** / **Yarn** (for frontend assets)
 - **Git**
+
+Upgrade existing deployments from PHP 8.2 in a staging environment before
+switching production. Install PHP 8.4 and the extensions used by the existing
+deployment, including `pdo_mysql`; keep the existing MySQL database and PHP 8.2
+installation intact for rollback. Run `php8.4 /path/to/composer
+check-platform-reqs`, run the application tests, and verify MySQL access under
+PHP 8.4. Configure the web server's PHP runtime, scheduler, and long-running
+workers to use PHP 8.4 only after testing. Plan for a brief interruption when
+switching the web runtime and retain the previous configuration for rollback.
+For SQL Server warehouse integration, also install `pdo_sqlsrv` for PHP 8.4
+and Microsoft ODBC Driver 18, then run the integration pre-flight checks.
 
 ---
 
