@@ -160,21 +160,6 @@ class WarehouseTarget
             throw new WarehouseCheckFailed('The service account has schema-administration, grant-option or impersonation permissions.');
         }
         $allowedTables = app(WarehouseSchema::class)->targetTables();
-        $tableParameters = implode(',', array_fill(0, count($allowedTables), '?'));
-        $statement = $pdo->prepare(
-            "SELECT COUNT(*) FROM sys.objects o JOIN sys.schemas s ON s.schema_id = o.schema_id
-             WHERE o.is_ms_shipped = 0 AND (s.name <> ? OR o.name NOT IN ({$tableParameters})) AND (
-                 HAS_PERMS_BY_NAME(QUOTENAME(s.name) + '.' + QUOTENAME(o.name), 'OBJECT', 'SELECT') = 1 OR
-                 HAS_PERMS_BY_NAME(QUOTENAME(s.name) + '.' + QUOTENAME(o.name), 'OBJECT', 'INSERT') = 1 OR
-                 HAS_PERMS_BY_NAME(QUOTENAME(s.name) + '.' + QUOTENAME(o.name), 'OBJECT', 'UPDATE') = 1 OR
-                 HAS_PERMS_BY_NAME(QUOTENAME(s.name) + '.' + QUOTENAME(o.name), 'OBJECT', 'DELETE') = 1 OR
-                 HAS_PERMS_BY_NAME(QUOTENAME(s.name) + '.' + QUOTENAME(o.name), 'OBJECT', 'EXECUTE') = 1 OR
-                 HAS_PERMS_BY_NAME(QUOTENAME(s.name) + '.' + QUOTENAME(o.name), 'OBJECT', 'ALTER') = 1)"
-        );
-        $statement->execute([$connection->schema_name, ...$allowedTables]);
-        if ((int) $statement->fetchColumn() !== 0) {
-            throw new WarehouseCheckFailed('Effective access was found outside the delivered warehouse tables in the target database.');
-        }
         foreach ($allowedTables as $table) {
             $qualified = "[{$connection->schema_name}].[{$table}]";
             $statement = $pdo->prepare("SELECT permission_name FROM fn_my_permissions(?, 'OBJECT')");

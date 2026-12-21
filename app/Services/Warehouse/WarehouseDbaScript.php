@@ -58,9 +58,9 @@ GO
 GRANT SELECT, INSERT, UPDATE, DELETE, VIEW DEFINITION
     ON OBJECT::[{$schema}].[dw_connection_probe] TO [{$username}];
 GO
--- The runtime account cannot create/alter tables or provision schemas.
+-- This script does not grant table creation, alteration or schema provisioning.
 -- Keep the dedicated probe table free of triggers.
--- DBA must independently audit cross-database access and role inheritance.
+-- DBA must independently audit access to other objects, other databases and inherited roles.
 SQL;
 
         return $probe."\n".app(WarehouseSchema::class)->ddl($connection);

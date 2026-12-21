@@ -163,9 +163,9 @@ request-body capture in production.
    independently audit role inheritance and cross-database access. The script
    creates the target schema, a trigger-free `dw_connection_probe`
    and the delivered `dw_*` business tables. Re-run the updated script on a
-   probe-only installation. Runtime grants are restricted to table-level DML and SQL Server
-   metadata inspection; no `CREATE TABLE`, `ALTER` or database-owner privileges
-   are granted to the service account. Business tables use logical relationships,
+   probe-only installation. The script grants table-level DML and SQL Server
+   metadata inspection; it does not grant `CREATE TABLE`, `ALTER` or database-owner
+   privileges. Business tables use logical relationships,
    not physical foreign keys: a failed parent batch must not prevent subsequent
    independent batches from being attempted. The DBA must not add triggers.
 6. Save data-set, batch-size, retry and Alert email settings. Batches default to
@@ -185,8 +185,9 @@ read, and synthetic probe insert/read/update/delete followed by rollback.
 No employee data is written to the target. Source sampling currently reads the
 local SOJA database through the in-process export service.
 The source check reports whether zero or one sample is available. Permission
-checks do not replace the DBA's complete server/cross-database audit; the DBA
-must ensure the dedicated probe table has no triggers or external side effects.
+checks do not inspect access to unrelated objects in the target database or to
+other databases. The DBA must independently audit effective permissions and
+ensure delivered tables have no enabled triggers or external side effects.
 
 Results and sanitized failures are retained per configuration version. A failed
 check skips dependent checks. Every save invalidates the displayed current

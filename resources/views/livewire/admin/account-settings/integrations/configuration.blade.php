@@ -172,6 +172,7 @@
                     </div>
                 @endforeach
                 <p class="dw-muted">Save all edits and clear any unsaved password before testing. Tests write only synthetic probe rows in a rolled-back transaction. All business tables and table-level grants must already be provisioned.</p>
+                <p class="dw-notice">SQL Server pre-flight does not check access to unrelated objects or other databases. Ask the DBA to review the account's effective permissions.</p>
                 @if ($latestRun)
                     <p class="dw-muted">Current configuration: {{ $latestRun->is_mock ? 'local mock' : 'SQL Server' }} / {{ $latestRun->status }}. Started {{ $latestRun->started_at->timezone('Africa/Nairobi')->format('d M Y H:i:s') }} EAT.</p>
                 @endif

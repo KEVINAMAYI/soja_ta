@@ -3,6 +3,7 @@
 use App\Models\WarehouseConnection;
 use App\Services\Warehouse\WarehouseCheckFailed;
 use App\Services\Warehouse\WarehouseDbaScript;
+use App\Services\Warehouse\WarehouseSchema;
 use App\Services\Warehouse\WarehouseTarget;
 use Tests\TestCase;
 
@@ -141,4 +142,37 @@ test('SQL Server permission checks reject elevated server grants', function () {
 
     expect(fn () => app(WarehouseTarget::class)->checkPermissions($pdo, warehouseTarget(['driver' => 'sqlsrv'])))
         ->toThrow(WarehouseCheckFailed::class, 'elevated server permissions');
+});
+
+test('SQL Server preflight permits other object access while checking delivered table permissions', function () {
+    $server = Mockery::mock(PDOStatement::class);
+    $server->shouldReceive('fetchAll')->with(PDO::FETCH_COLUMN)->andReturn(['CONNECT SQL']);
+    $database = Mockery::mock(PDOStatement::class);
+    $database->shouldReceive('fetchAll')->with(PDO::FETCH_COLUMN)->andReturn(['CONNECT']);
+    $user = Mockery::mock(PDOStatement::class);
+    $user->shouldReceive('fetchColumn')->andReturn('soja_ta_writer');
+    $count = Mockery::mock(PDOStatement::class);
+    $count->shouldReceive('fetchColumn')->andReturn(0);
+    $otherObjects = Mockery::mock(PDOStatement::class);
+    $otherObjects->shouldReceive('execute')->andReturnTrue();
+    $otherObjects->shouldReceive('fetchColumn')->andReturn(1);
+    $permissions = Mockery::mock(PDOStatement::class);
+    $permissions->shouldReceive('execute')->times(count(app(WarehouseSchema::class)->targetTables()))->andReturnTrue();
+    $permissions->shouldReceive('fetchAll')->with(PDO::FETCH_COLUMN)
+        ->andReturn(['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'VIEW DEFINITION']);
+    $triggers = Mockery::mock(PDOStatement::class);
+    $triggers->shouldReceive('execute')->andReturnTrue();
+    $triggers->shouldReceive('fetchColumn')->andReturn(0);
+
+    $pdo = Mockery::mock(PDO::class);
+    $pdo->shouldReceive('query')->with("SELECT permission_name FROM fn_my_permissions(NULL, 'SERVER')")->andReturn($server);
+    $pdo->shouldReceive('query')->with("SELECT permission_name FROM fn_my_permissions(NULL, 'DATABASE')")->andReturn($database);
+    $pdo->shouldReceive('query')->with('SELECT USER_NAME()')->andReturn($user);
+    $pdo->shouldReceive('query')->with(Mockery::on(fn ($sql) => str_contains($sql, 'FROM sys.schemas')))->andReturn($count);
+    $pdo->shouldReceive('query')->with(Mockery::on(fn ($sql) => str_contains($sql, 'FROM sys.database_permissions')))->andReturn($count);
+    $pdo->shouldReceive('prepare')->with(Mockery::on(fn ($sql) => str_contains($sql, 'FROM sys.objects o JOIN sys.schemas')))->andReturn($otherObjects);
+    $pdo->shouldReceive('prepare')->with("SELECT permission_name FROM fn_my_permissions(?, 'OBJECT')")->andReturn($permissions);
+    $pdo->shouldReceive('prepare')->with('SELECT COUNT(*) FROM sys.triggers WHERE parent_id = OBJECT_ID(?) AND is_disabled = 0')->andReturn($triggers);
+
+    app(WarehouseTarget::class)->checkPermissions($pdo, warehouseTarget(['driver' => 'sqlsrv']));
 });
